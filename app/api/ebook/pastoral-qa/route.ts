@@ -9,7 +9,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { env } from "@/lib/env";
 import { libraryVideoHref } from "@/lib/library-video-url";
-import { answerSermonQuestion, generateQuestionsForSermon, loadPublishedSermon } from "@/lib/pastoral-qa";
+import {
+  answerSermonQuestion,
+  categorizePastoralQuestions,
+  generateQuestionsForSermon,
+  loadPublishedSermon,
+} from "@/lib/pastoral-qa";
 import { makeR2Client } from "@/lib/r2-storage";
 import {
   LibraryFaqCatalogSchema,
@@ -20,6 +25,7 @@ import {
   SermonPastoralDashboardSchema,
   SermonPastoralRecordSchema,
   SermonPastoralQuestionSchema,
+  PastoralTopicUpdateSchema,
   type SermonPastoralRecord,
 } from "@/lib/schemas/pastoral-qa";
 import { isSermonClip, LibraryVideoCatalogSchema } from "@/lib/schemas/library-video";
@@ -53,6 +59,19 @@ const ActionSchema = z.discriminatedUnion("action", [
     questionId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
     synopsis: z.string().trim().min(1).max(800),
     answer: z.string().trim().min(1).max(20000),
+  }).strict(),
+  z.object({
+    action: z.literal("suggest-topics"),
+    videoIds: z.array(VideoIdSchema).min(1).max(20)
+      .refine((videoIds) => new Set(videoIds).size === videoIds.length, "Select each sermon only once."),
+  }).strict(),
+  z.object({
+    action: z.literal("apply-topics"),
+    assignments: z.array(PastoralTopicUpdateSchema).min(1).max(200)
+      .refine(
+        (assignments) => new Set(assignments.map(({ videoId, questionId }) => `${videoId}:${questionId}`)).size === assignments.length,
+        "A question can only have one topic assignment.",
+      ),
   }).strict(),
   z.object({ action: z.literal("publish") }).strict(),
 ]);
@@ -377,7 +396,26 @@ export async function POST(request: NextRequest) {
           selected: prior?.selected ?? false,
           ...(prior?.synopsis ? { synopsis: prior.synopsis } : {}),
           ...(prior?.answer ? { answer: prior.answer } : {}),
-          sources: prior?.sources ?? [],
+          sources: prior?.sources.map((source) => {
+            if (source.kind !== "video" || (source.videoId && source.videoId !== video.videoId)) return source;
+            const excerpt = video.segments
+              .filter((segment) => segment.endSeconds > item.startSeconds && segment.startSeconds < item.endSeconds)
+              .map((segment) => segment.text)
+              .join(" ")
+              .slice(0, 1200);
+            return {
+              ...source,
+              videoId: video.videoId,
+              excerpt,
+              href: libraryVideoHref({
+                videoId: video.videoId,
+                startSeconds: item.startSeconds,
+                endSeconds: item.endSeconds,
+              }),
+              startSeconds: item.startSeconds,
+              endSeconds: item.endSeconds,
+            };
+          }) ?? [],
         });
         if (existingIndex !== undefined) questions[existingIndex] = next;
         else if (questions.length < 20) {
@@ -452,6 +490,80 @@ export async function POST(request: NextRequest) {
       });
       await writeJsonObject(recordKey(action.videoId), updated);
       return NextResponse.json(updated);
+    }
+
+    if (action.action === "suggest-topics") {
+      const records = (await mapWithConcurrency(action.videoIds, 4, async (videoId) => readRecord(videoId)))
+        .filter((record): record is SermonPastoralRecord => record !== null);
+      if (records.length !== action.videoIds.length) {
+        throw new Error("One or more selected sermons have not been processed.");
+      }
+      const questions = records.flatMap((record) => record.questions.map((question) => ({
+        ...question,
+        videoId: record.videoId,
+      })));
+      if (!questions.length) {
+        throw new Error("The selected sermons do not contain any questions to organize.");
+      }
+      if (questions.length > 200) {
+        throw new Error("Select fewer processed sermons; the agent can organize up to 200 questions at a time.");
+      }
+      const suggestions = await categorizePastoralQuestions(questions);
+      const categories = new Map(suggestions.map((suggestion) => [suggestion.questionId, suggestion.category]));
+      return NextResponse.json({
+        assignments: records.flatMap((record) => record.questions.map((question) => {
+          const category = categories.get(question.id);
+          if (!category) throw new Error(`The agent did not provide a topic for "${question.question}".`);
+          return {
+            videoId: record.videoId,
+            questionId: question.id,
+            question: question.question,
+            previousCategory: question.category,
+            category,
+          };
+        })),
+      });
+    }
+
+    if (action.action === "apply-topics") {
+      const assignmentGroups = new Map<string, Map<string, string>>();
+      for (const assignment of action.assignments) {
+        const questions = assignmentGroups.get(assignment.videoId) ?? new Map<string, string>();
+        questions.set(assignment.questionId, assignment.category);
+        assignmentGroups.set(assignment.videoId, questions);
+      }
+      const videoIds = [...assignmentGroups.keys()];
+      const records = await mapWithConcurrency(videoIds, 4, async (videoId) => {
+        const record = await readRecord(videoId);
+        if (!record) throw new Error(`Sermon ${videoId} has not been processed.`);
+        const updates = assignmentGroups.get(videoId)!;
+        const knownQuestionIds = new Set(record.questions.map((question) => question.id));
+        if ([...updates.keys()].some((questionId) => !knownQuestionIds.has(questionId))) {
+          throw new Error(`A topic assignment refers to a question that no longer exists in sermon ${videoId}.`);
+        }
+        return SermonPastoralRecordSchema.parse({
+          ...record,
+          updatedAt: new Date().toISOString(),
+          questions: record.questions.map((question) => {
+            const category = updates.get(question.id);
+            return category ? { ...question, category } : question;
+          }),
+        });
+      });
+      let savedCount = 0;
+      try {
+        for (const record of records) {
+          await writeJsonObject(recordKey(record.videoId), record);
+          savedCount += 1;
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "unknown storage error";
+        throw new Error(`Topic updates were saved for ${savedCount} of ${records.length} sermons before an error: ${detail}`);
+      }
+      return NextResponse.json({
+        updatedVideoCount: records.length,
+        updatedQuestionCount: action.assignments.length,
+      });
     }
 
     const base = env.R2_PUBLIC_URL?.replace(/\/$/, "");

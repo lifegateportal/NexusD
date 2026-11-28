@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { z } from "zod";
+import LibraryYouTubePlayer from "@/app/components/LibraryYouTubePlayer";
 import { LibraryFaqCatalogSchema } from "@/lib/schemas/library-faq";
 
 const ErrorSchema = z.object({ error: z.string() });
@@ -19,9 +20,15 @@ function formatSourceTime(seconds: number): string {
     : `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
-function renderAnswerLine(line: string, faq: Faq, key: string): ReactNode[] {
+function renderAnswerLine(
+  line: string,
+  faq: Faq,
+  key: string,
+  activeVideoRef: string | null,
+  onOpenVideo: (sourceRef: string) => void,
+): ReactNode[] {
   const pattern = /\*\*([^*]+)\*\*|\*([^*]+)\*|\[(S\d+)\]/g;
-  const nodes: React.ReactNode[] = [];
+  const nodes: ReactNode[] = [];
   let cursor = 0;
   let match: RegExpExecArray | null;
   let index = 0;
@@ -33,9 +40,22 @@ function renderAnswerLine(line: string, faq: Faq, key: string): ReactNode[] {
     else {
       const sourceRef = match[3];
       const source = faq.sources.find((item) => item.ref === sourceRef);
-      nodes.push(source
-        ? <a key={nodeKey} href={source.href} target={source.href.startsWith("https://") ? "_blank" : undefined} rel={source.href.startsWith("https://") ? "noreferrer" : undefined} className="font-semibold text-amber-300 underline underline-offset-2">{match[3]}</a>
-        : <span key={nodeKey}>{match[0]}</span>);
+      nodes.push(source?.kind === "video" && source.videoId
+        ? (
+          <button
+            key={nodeKey}
+            type="button"
+            onClick={() => onOpenVideo(sourceRef)}
+            aria-expanded={activeVideoRef === sourceRef}
+            aria-label={`Open video source ${sourceRef} in this answer`}
+            className="inline-flex min-h-12 min-w-12 items-center justify-center font-semibold text-amber-300 underline underline-offset-2"
+          >
+            {match[3]}
+          </button>
+        )
+        : source
+          ? <a key={nodeKey} href={source.href} target={source.href.startsWith("https://") ? "_blank" : undefined} rel={source.href.startsWith("https://") ? "noreferrer" : undefined} className="font-semibold text-amber-300 underline underline-offset-2">{match[3]}</a>
+          : <span key={nodeKey}>{match[0]}</span>);
     }
     cursor = match.index + match[0].length;
   }
@@ -44,13 +64,21 @@ function renderAnswerLine(line: string, faq: Faq, key: string): ReactNode[] {
 }
 
 function FaqAnswer({ faq }: { faq: Faq }) {
+  const [activeVideoRef, setActiveVideoRef] = useState<string | null>(null);
   const blocks = faq.answer.replace(/\r\n?/g, "\n").split(/\n{2,}/).map((block) => block.trim()).filter(Boolean);
+  const openVideo = (sourceRef: string) => {
+    setActiveVideoRef((current) => current === sourceRef ? null : sourceRef);
+    document.getElementById(`faq-source-${faq.id}-${sourceRef}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+  const renderLine = (line: string, key: string) =>
+    renderAnswerLine(line, faq, key, activeVideoRef, openVideo);
   return (
-    <div className="space-y-3 border-t border-slate-800 pt-4 text-sm leading-7 text-slate-300">
+    <div className="space-y-3 border-t border-slate-800 pt-4 text-sm leading-7 text-slate-300 lg:space-y-4">
       {faq.synopsis && (
-        <p className="rounded-xl border border-cyan-900/60 bg-cyan-950/20 p-3 text-sm leading-relaxed text-cyan-100">
+        <p className="rounded-xl border border-cyan-900/60 bg-cyan-950/20 p-3 text-sm leading-relaxed text-cyan-100 lg:p-4">
           <span className="mr-2 font-semibold text-cyan-300">In brief:</span>
-          {renderAnswerLine(faq.synopsis, faq, "synopsis")}
+          {renderLine(faq.synopsis, "synopsis")}
         </p>
       )}
       {blocks.map((block, index) => {
@@ -59,9 +87,9 @@ function FaqAnswer({ faq }: { faq: Faq }) {
         if (heading) {
           return (
             <div key={index} className="space-y-2">
-              <h3 className="font-semibold text-white">{renderAnswerLine(heading[1], faq, `heading-${index}`)}</h3>
+              <h3 className="font-semibold text-white">{renderLine(heading[1], `heading-${index}`)}</h3>
               {lines.slice(1).map((line, lineIndex) => (
-                <p key={lineIndex} className="whitespace-pre-line">{renderAnswerLine(line.replace(/^[-*]\s+/, ""), faq, `${index}-${lineIndex}`)}</p>
+                <p key={lineIndex} className="whitespace-pre-line">{renderLine(line.replace(/^[-*]\s+/, ""), `${index}-${lineIndex}`)}</p>
               ))}
             </div>
           );
@@ -70,7 +98,7 @@ function FaqAnswer({ faq }: { faq: Faq }) {
           return (
             <ul key={index} className="list-disc space-y-1 pl-5 marker:text-amber-400">
               {lines.map((line, lineIndex) => (
-                <li key={lineIndex}>{renderAnswerLine(line.replace(/^[-*]\s+/, ""), faq, `${index}-${lineIndex}`)}</li>
+                <li key={lineIndex}>{renderLine(line.replace(/^[-*]\s+/, ""), `${index}-${lineIndex}`)}</li>
               ))}
             </ul>
           );
@@ -80,7 +108,7 @@ function FaqAnswer({ faq }: { faq: Faq }) {
             {lines.map((line, lineIndex) => (
               <span key={lineIndex}>
                 {lineIndex > 0 && <br />}
-                {renderAnswerLine(line, faq, `${index}-${lineIndex}`)}
+                {renderLine(line, `${index}-${lineIndex}`)}
               </span>
             ))}
           </p>
@@ -90,25 +118,60 @@ function FaqAnswer({ faq }: { faq: Faq }) {
         <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Sources</p>
         <ul className="space-y-2">
           {faq.sources.map((source) => (
-            <li key={source.ref}>
-              <a
-                href={source.href}
-                target={source.href.startsWith("https://") ? "_blank" : undefined}
-                rel={source.href.startsWith("https://") ? "noreferrer" : undefined}
-                className="block min-h-12 rounded-lg border border-slate-800 bg-slate-950/60 p-3"
-              >
-                <span className="block text-xs font-semibold text-cyan-200">
-                  [{source.ref}] {source.kind === "video" ? "Watch Pastor Joshua's sermon" : "Read book"}: {source.title}
-                  {source.kind === "video" && source.startSeconds !== undefined
-                    ? ` · ${formatSourceTime(source.startSeconds)}${source.endSeconds !== undefined
-                      ? `–${formatSourceTime(source.endSeconds)}`
-                      : ""}`
-                    : ""}
-                </span>
-                {source.kind === "book" && (
-                  <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
-                )}
-              </a>
+            <li key={source.ref} id={`faq-source-${faq.id}-${source.ref}`}>
+              {source.kind === "video" && source.videoId ? (
+                <button
+                  type="button"
+                  onClick={() => openVideo(source.ref)}
+                  aria-expanded={activeVideoRef === source.ref}
+                  className="block min-h-12 w-full rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-left"
+                >
+                  <span className="block text-xs font-semibold text-cyan-200">
+                    [{source.ref}] Watch Pastor Joshua's sermon: {source.title}
+                    {source.startSeconds !== undefined
+                      ? ` · ${formatSourceTime(source.startSeconds)}${source.endSeconds !== undefined
+                        ? `–${formatSourceTime(source.endSeconds)}`
+                        : ""}`
+                      : ""}
+                  </span>
+                  <span className="mt-1 block text-xs font-semibold text-slate-300">
+                    {activeVideoRef === source.ref ? "Close video" : "Play here"}
+                  </span>
+                </button>
+              ) : (
+                <a
+                  href={source.href}
+                  target={source.href.startsWith("https://") ? "_blank" : undefined}
+                  rel={source.href.startsWith("https://") ? "noreferrer" : undefined}
+                  className="block min-h-12 rounded-lg border border-slate-800 bg-slate-950/60 p-3"
+                >
+                  <span className="block text-xs font-semibold text-cyan-200">
+                    [{source.ref}] {source.kind === "video" ? "Watch Pastor Joshua's sermon" : "Read book"}: {source.title}
+                    {source.kind === "video" && source.startSeconds !== undefined
+                      ? ` · ${formatSourceTime(source.startSeconds)}${source.endSeconds !== undefined
+                        ? `–${formatSourceTime(source.endSeconds)}`
+                        : ""}`
+                      : ""}
+                  </span>
+                  {source.kind === "book" && (
+                    <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
+                  )}
+                </a>
+              )}
+              {activeVideoRef === source.ref && source.kind === "video" && source.videoId && (
+                <div className="mt-2 rounded-xl border border-slate-800 bg-slate-950 p-2 lg:p-3">
+                  <LibraryYouTubePlayer
+                    videoId={source.videoId}
+                    title={source.title}
+                    startSeconds={source.startSeconds ?? 0}
+                    endSeconds={source.endSeconds && source.endSeconds > (source.startSeconds ?? 0)
+                      ? source.endSeconds
+                      : (source.startSeconds ?? 0) + 180}
+                    initialTimeSeconds={source.startSeconds ?? 0}
+                    onClose={() => setActiveVideoRef(null)}
+                  />
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -160,6 +223,20 @@ export default function LibraryFaqs() {
   }, [faqs, query, selectedCategory]);
   const pageCount = Math.max(1, Math.ceil(filteredFaqs.length / PAGE_SIZE));
   const pageFaqs = filteredFaqs.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const pageFaqGroups = useMemo(() => {
+    const groups = new Map<string, Faq[]>();
+    for (const faq of pageFaqs) {
+      const group = groups.get(faq.category) ?? [];
+      group.push(faq);
+      groups.set(faq.category, group);
+    }
+    return [...groups.entries()].sort(([first], [second]) => first.localeCompare(second));
+  }, [pageFaqs]);
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const faq of filteredFaqs) counts.set(faq.category, (counts.get(faq.category) ?? 0) + 1);
+    return counts;
+  }, [filteredFaqs]);
 
   return (
     <div className="space-y-6">
@@ -212,14 +289,30 @@ export default function LibraryFaqs() {
       Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filteredFaqs.length)} of {filteredFaqs.length} answers
         </p>
         <ul className="space-y-3">
-      {pageFaqs.map((faq) => (
-            <li key={faq.id} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-5">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">{faq.category}</p>
-              <details className="mt-1">
-                <summary className="flex min-h-12 cursor-pointer items-center text-base font-semibold leading-snug text-white">
-                  {faq.question}
+          {pageFaqGroups.map(([category, categoryFaqs]) => (
+            <li key={category}>
+              <details
+                open={Boolean(selectedCategory)}
+                className="rounded-2xl border border-slate-800 bg-slate-900/40"
+              >
+                <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-cyan-200 sm:px-5 lg:px-6">
+                  <span>{category}</span>
+                  <span className="shrink-0 text-xs font-medium text-slate-500">
+                    {categoryCounts.get(category) ?? categoryFaqs.length} {(categoryCounts.get(category) ?? categoryFaqs.length) === 1 ? "answer" : "answers"}
+                  </span>
                 </summary>
-                <FaqAnswer faq={faq} />
+                <ul className="space-y-2 border-t border-slate-800 p-3 sm:p-4 lg:p-5">
+                  {categoryFaqs.map((faq) => (
+                    <li key={faq.id} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 sm:p-4 lg:p-5">
+                      <details>
+                        <summary className="flex min-h-12 cursor-pointer items-center text-base font-semibold leading-snug text-white">
+                          {faq.question}
+                        </summary>
+                        <FaqAnswer faq={faq} />
+                      </details>
+                    </li>
+                  ))}
+                </ul>
               </details>
             </li>
           ))}

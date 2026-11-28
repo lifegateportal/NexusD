@@ -40,8 +40,25 @@ export const SermonPastoralDashboardSchema = z.object({
   record: SermonPastoralRecordSchema.nullable(),
 }).strict();
 
+export const PastoralTopicUpdateSchema = z.object({
+  videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+  questionId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
+  category: z.string().trim().min(1).max(80),
+}).strict();
+
+export const PastoralTopicProposalSchema = z.object({
+  assignments: z.array(z.object({
+    videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+    questionId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
+    question: z.string().trim().min(4).max(300),
+    previousCategory: z.string().trim().min(1).max(80),
+    category: z.string().trim().min(1).max(80),
+  }).strict()).max(200),
+}).strict();
+
 export const PublishedPastoralAnswerCatalogSchema = LibraryFaqCatalogSchema;
 
 export type SermonPastoralRecord = z.infer<typeof SermonPastoralRecordSchema>;
 export type SermonPastoralQuestion = z.infer<typeof SermonPastoralQuestionSchema>;
 export type PublishedPastoralAnswerCatalog = z.infer<typeof PublishedPastoralAnswerCatalogSchema>;
+export type PastoralTopicProposal = z.infer<typeof PastoralTopicProposalSchema>;

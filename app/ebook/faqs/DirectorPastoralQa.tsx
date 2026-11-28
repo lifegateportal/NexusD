@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { libraryVideoHref } from "@/lib/library-video-url";
 import {
+  PastoralTopicProposalSchema,
   SermonPastoralDashboardSchema,
   SermonPastoralRecordSchema,
   type SermonPastoralQuestion,
@@ -11,9 +12,14 @@ import {
 
 type Dashboard = z.infer<typeof SermonPastoralDashboardSchema>;
 type RecordState = z.infer<typeof SermonPastoralRecordSchema>;
+type TopicProposal = z.infer<typeof PastoralTopicProposalSchema>;
 
 const ErrorSchema = z.object({ error: z.string() });
 const SermonFilterSchema = z.enum(["all", "unprocessed", "processed"]);
+const ApplyTopicsResponseSchema = z.object({
+  updatedVideoCount: z.number().int().min(0),
+  updatedQuestionCount: z.number().int().min(0),
+}).strict();
 
 async function responseError(response: Response, body: unknown): Promise<Error> {
   const parsed = ErrorSchema.safeParse(body);
@@ -32,6 +38,8 @@ function formatTime(seconds: number): string {
 export default function DirectorPastoralQa() {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [selectedVideoId, setSelectedVideoId] = useState("");
+  const [selectedTopicVideoIds, setSelectedTopicVideoIds] = useState<string[]>([]);
+  const [topicProposal, setTopicProposal] = useState<TopicProposal | null>(null);
   const [search, setSearch] = useState("");
   const [sermonFilter, setSermonFilter] = useState<"all" | "unprocessed" | "processed">("all");
   const [includeBooks, setIncludeBooks] = useState(false);
@@ -51,6 +59,8 @@ export default function DirectorPastoralQa() {
     if (!parsed.success) throw new Error("Nexus Director returned an invalid sermon processing list.");
     setDashboard(parsed.data);
     setSelectedVideoId((current) => videoId ?? current ?? parsed.data.sermons[0]?.videoId ?? "");
+    const processedIds = new Set(parsed.data.sermons.filter((sermon) => sermon.processed).map((sermon) => sermon.videoId));
+    setSelectedTopicVideoIds((current) => current.filter((id) => processedIds.has(id)));
     setDirtyIds({});
     return parsed.data;
   }, []);
@@ -78,6 +88,10 @@ export default function DirectorPastoralQa() {
   const sermonOptions = selectedSermon && !visibleSermons.some((sermon) => sermon.videoId === selectedSermon.videoId)
     ? [selectedSermon, ...visibleSermons]
     : visibleSermons;
+  const visibleProcessedSermons = (dashboard?.sermons ?? []).filter((sermon) =>
+    sermon.processed
+    && (!search.trim() || sermon.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())),
+  );
 
   async function postAction(input: unknown): Promise<unknown> {
     const response = await fetch("/api/ebook/pastoral-qa", {
@@ -234,6 +248,97 @@ export default function DirectorPastoralQa() {
     }
   }
 
+  function toggleTopicVideo(videoId: string, selected: boolean) {
+    if (selected && !selectedTopicVideoIds.includes(videoId) && selectedTopicVideoIds.length >= 20) {
+      setError("Select no more than 20 processed sermons at a time.");
+      return;
+    }
+    setError("");
+    setTopicProposal(null);
+    setSelectedTopicVideoIds((current) => selected
+      ? [...new Set([...current, videoId])]
+      : current.filter((id) => id !== videoId));
+  }
+
+  function selectVisibleTopicVideos(selected: boolean) {
+    const visibleIds = new Set(visibleProcessedSermons.map((sermon) => sermon.videoId));
+    const nextSelection = selected
+      ? [...new Set([...selectedTopicVideoIds, ...visibleIds])]
+      : selectedTopicVideoIds.filter((id) => !visibleIds.has(id));
+    if (nextSelection.length > 20) {
+      setError("Select no more than 20 processed sermons at a time. Use the sermon search to choose a smaller batch.");
+      return;
+    }
+    setError("");
+    setTopicProposal(null);
+    setSelectedTopicVideoIds(nextSelection);
+  }
+
+  async function suggestTopics() {
+    if (!selectedTopicVideoIds.length) {
+      setError("Select at least one processed sermon to organize.");
+      return;
+    }
+    setBusy("topics");
+    setProgress("Comparing the selected questions and answers to suggest shared topics…");
+    setError("");
+    setNotice("");
+    setTopicProposal(null);
+    try {
+      const body = await postAction({ action: "suggest-topics", videoIds: selectedTopicVideoIds });
+      const parsed = PastoralTopicProposalSchema.safeParse(body);
+      if (!parsed.success) throw new Error("Topic suggestions returned an invalid format.");
+      setTopicProposal(parsed.data);
+      const changedCount = parsed.data.assignments.filter((item) => item.category !== item.previousCategory).length;
+      setNotice(changedCount
+        ? `The agent suggested topic changes for ${changedCount} question${changedCount === 1 ? "" : "s"}. Review them before applying.`
+        : "The agent found no topic changes to suggest.");
+    } catch (suggestionError) {
+      setError(suggestionError instanceof Error ? suggestionError.message : "Could not suggest answer topics.");
+    } finally {
+      setBusy("");
+      setProgress("");
+    }
+  }
+
+  async function applyTopicSuggestions() {
+    if (!topicProposal) return;
+    const changedAssignments = topicProposal.assignments.filter((item) => item.category !== item.previousCategory);
+    if (!changedAssignments.length) return;
+    setBusy("apply-topics");
+    setError("");
+    setNotice("");
+    try {
+      const body = await postAction({
+        action: "apply-topics",
+        assignments: changedAssignments.map(({ videoId, questionId, category }) => ({ videoId, questionId, category })),
+      });
+      const result = ApplyTopicsResponseSchema.safeParse(body);
+      if (!result.success) throw new Error("Saving the topic changes returned an invalid response.");
+      setTopicProposal(null);
+      setSelectedTopicVideoIds([]);
+      const selectedRecordCategories = new Map(changedAssignments
+        .filter((item) => item.videoId === selectedVideoId)
+        .map((item) => [item.questionId, item.category]));
+      setDashboard((current) => current?.record ? ({
+        ...current,
+        record: {
+          ...current.record,
+          updatedAt: new Date().toISOString(),
+          questions: current.record.questions.map((question) => {
+            const category = selectedRecordCategories.get(question.id);
+            return category ? { ...question, category } : question;
+          }),
+        },
+      }) : current);
+      setNotice(`Updated topics for ${result.data.updatedQuestionCount} questions across ${result.data.updatedVideoCount} sermons. Publish the combined answers to update the public page.`);
+    } catch (applyError) {
+      setError(applyError instanceof Error ? applyError.message : "Could not save the suggested topics.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   function editQuestion(id: string, patch: Partial<SermonPastoralQuestion>) {
     setDirtyIds((current) => ({ ...current, [id]: true }));
     setDashboard((current) => current?.record ? ({
@@ -325,6 +430,109 @@ export default function DirectorPastoralQa() {
         </button>
       </section>
 
+      <details className="rounded-2xl border border-slate-800 bg-slate-900/40">
+        <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-white sm:px-5">
+          <span>Organize topics across processed sermons</span>
+          <span className="shrink-0 text-xs text-cyan-200">{selectedTopicVideoIds.length} selected</span>
+        </summary>
+        <div className="space-y-4 border-t border-slate-800 p-4 sm:p-5">
+          <p className="text-sm leading-relaxed text-slate-400">
+            Select up to 20 processed sermons and let the agent suggest consistent topics for related questions (up to 200 questions per run). It only changes category labels; review its suggestions before saving. Publish the combined answers afterward to update the public page.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => selectVisibleTopicVideos(true)}
+              disabled={visibleProcessedSermons.length === 0 || busy !== ""}
+              className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
+            >
+              Select visible processed
+            </button>
+            <button
+              type="button"
+              onClick={() => selectVisibleTopicVideos(false)}
+              disabled={selectedTopicVideoIds.length === 0 || busy !== ""}
+              className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
+            >
+              Clear visible selection
+            </button>
+          </div>
+          {visibleProcessedSermons.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-400">
+              No processed sermons match the current search.
+            </p>
+          ) : (
+            <ul className="grid max-h-80 grid-cols-1 gap-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/50 p-2 lg:grid-cols-2">
+              {visibleProcessedSermons.map((sermon) => (
+                <li key={sermon.videoId}>
+                  <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg px-2 text-sm text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={selectedTopicVideoIds.includes(sermon.videoId)}
+                      disabled={busy !== ""}
+                      onChange={(event) => toggleTopicVideo(sermon.videoId, event.target.checked)}
+                      className="h-5 w-5 shrink-0 accent-cyan-400"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{sermon.title}</span>
+                      <span className="block text-xs text-slate-500">Processed sermon</span>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="button"
+            onClick={() => void suggestTopics()}
+            disabled={busy !== "" || selectedTopicVideoIds.length === 0}
+            className="min-h-12 rounded-xl bg-cyan-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
+          >
+            {busy === "topics" ? "Suggesting topics…" : `Suggest topics for ${selectedTopicVideoIds.length} sermons`}
+          </button>
+          {topicProposal && (
+            <section className="space-y-3 rounded-xl border border-cyan-900/70 bg-slate-950/70 p-3 sm:p-4">
+              <div>
+                <h3 className="font-semibold text-white">Review suggested topics</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  {topicProposal.assignments.filter((item) => item.category !== item.previousCategory).length} changes suggested across {topicProposal.assignments.length} questions. Answers and sources will not be changed.
+                </p>
+              </div>
+              <ul className="grid max-h-96 grid-cols-1 gap-2 overflow-y-auto lg:grid-cols-2">
+                {topicProposal.assignments.map((item) => (
+                  <li key={`${item.videoId}-${item.questionId}`} className="rounded-lg border border-slate-800 p-3">
+                    <p className="text-sm leading-relaxed text-slate-200">{item.question}</p>
+                    <p className="mt-2 text-xs text-slate-400">
+                      {item.previousCategory === item.category
+                        ? <>Keep <span className="font-semibold text-cyan-200">{item.category}</span></>
+                        : <><span className="line-through">{item.previousCategory}</span> <span aria-hidden="true">→</span> <span className="font-semibold text-cyan-200">{item.category}</span></>}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void applyTopicSuggestions()}
+                  disabled={busy !== "" || topicProposal.assignments.every((item) => item.category === item.previousCategory)}
+                  className="min-h-12 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
+                >
+                  {busy === "apply-topics" ? "Saving topics…" : "Apply suggested topics"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTopicProposal(null)}
+                  disabled={busy !== ""}
+                  className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
+                >
+                  Discard suggestions
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+      </details>
+
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-3 text-sm text-rose-200">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-900 bg-emerald-950/30 p-3 text-sm text-emerald-200">{notice}</p>}
       {progress && <p role="status" className="rounded-xl border border-cyan-900 bg-cyan-950/30 p-3 text-sm text-cyan-100">{progress}</p>}
@@ -372,7 +580,11 @@ export default function DirectorPastoralQa() {
               disabled={busy !== ""}
               className="min-h-12 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
             >
-              {busy === "questions" ? "Reading this sermon…" : "Generate possible questions"}
+              {busy === "questions"
+                ? "Reading this sermon…"
+                : selectedSermon.processed
+                  ? "Refresh questions & source clips"
+                  : "Generate possible questions"}
             </button>
             <label className="flex min-h-12 items-center gap-2 px-2 text-sm text-slate-300">
               <input
