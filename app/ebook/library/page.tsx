@@ -3,7 +3,7 @@ import { readLibraryBranding } from "@/lib/library-branding-store";
 
 export const metadata = {
   title: "Library Studio | Nexus Director",
-  description: "Manage FAQs, published video content, and the video studio from one Library workspace.",
+  description: "Process published sermons into source-backed pastoral answers for the Library.",
 };
 
 export default async function DirectorLibraryPage({

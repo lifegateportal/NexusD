@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { NexusNav } from "@/app/components/NexusNav";
-import DirectorFaqs from "@/app/ebook/faqs/DirectorFaqs";
+import DirectorPastoralQa from "@/app/ebook/faqs/DirectorPastoralQa";
 import VideoWorkspace from "@/app/ebook/videos/VideoWorkspace";
 import LibraryAppearanceEditor from "./LibraryAppearanceEditor";
 import type { LibraryBranding } from "@/lib/schemas/library-branding";
@@ -34,7 +34,7 @@ export default function DirectorLibraryWorkspace({
             <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-cyan-300">Nexus Director · Library</p>
             <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">Library studio</h1>
             <p className="mt-3 max-w-3xl text-sm leading-relaxed text-slate-400 sm:text-base">
-              Manage the public PJDL appearance, published video content, and curated answers from one workspace.
+              Manage the public PJDL appearance, process sermon-by-sermon pastoral answers, and publish the reader document.
             </p>
             <Link
               href="/ebook/library/trailers"
@@ -92,7 +92,7 @@ export default function DirectorLibraryWorkspace({
             aria-labelledby="director-library-tab-faqs"
             hidden={section !== "faqs"}
           >
-            {section === "faqs" && <DirectorFaqs />}
+            {section === "faqs" && <DirectorPastoralQa />}
           </section>
           <section
             id="director-library-panel-videos"

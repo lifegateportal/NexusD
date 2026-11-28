@@ -8,7 +8,7 @@ export async function GET() {
   }
   try {
     const response = await fetch(
-      `${env.R2_PUBLIC_URL.replace(/\/$/, "")}/published/faqs/index.json`,
+      `${env.R2_PUBLIC_URL.replace(/\/$/, "")}/published/pastoral-qa/index.json`,
       { next: { revalidate: 60 } },
     );
     if (response.status === 404) {

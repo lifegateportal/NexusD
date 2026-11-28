@@ -27,22 +27,5 @@ export const LibraryFaqSchema = z.object({
 
 export const LibraryFaqCatalogSchema = z.object({
   updatedAt: z.string().datetime(),
-  faqs: z.array(LibraryFaqSchema).max(100),
-}).strict();
-
-export const DirectorFaqSchema = z.object({
-  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
-  category: z.string().trim().min(1).max(80),
-  question: z.string().trim().min(4).max(300),
-  synopsis: z.string().trim().min(1).max(800).optional(),
-  answer: z.string().trim().max(20000).optional(),
-  sources: z.array(LibraryFaqSourceSchema).max(12).default([]),
-  status: z.enum(["draft", "published"]),
-  updatedAt: z.string().datetime(),
-  generated: z.boolean().default(false),
-}).strict();
-
-export const DirectorFaqCatalogSchema = z.object({
-  updatedAt: z.string().datetime(),
-  faqs: z.array(DirectorFaqSchema).max(100),
+  faqs: z.array(LibraryFaqSchema).max(10000),
 }).strict();

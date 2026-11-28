@@ -6,7 +6,18 @@ import { z } from "zod";
 import { LibraryFaqCatalogSchema } from "@/lib/schemas/library-faq";
 
 const ErrorSchema = z.object({ error: z.string() });
+const PAGE_SIZE = 20;
 type Faq = z.infer<typeof LibraryFaqCatalogSchema>["faqs"][number];
+
+function formatSourceTime(seconds: number): string {
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const remainder = total % 60;
+  return hours
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
+    : `${minutes}:${String(remainder).padStart(2, "0")}`;
+}
 
 function renderAnswerLine(line: string, faq: Faq, key: string): ReactNode[] {
   const pattern = /\*\*([^*]+)\*\*|\*([^*]+)\*|\[(S\d+)\]/g;
@@ -86,7 +97,12 @@ function FaqAnswer({ faq }: { faq: Faq }) {
                 rel={source.href.startsWith("https://") ? "noreferrer" : undefined}
                 className="block min-h-12 rounded-lg border border-slate-800 bg-slate-950/60 p-3"
               >
-                <span className="block text-xs font-semibold text-cyan-200">[{source.ref}] {source.title}</span>
+                <span className="block text-xs font-semibold text-cyan-200">
+                  [{source.ref}] {source.kind === "video" ? "Watch sermon" : "Read book"}: {source.title}
+                  {source.kind === "video" && source.startSeconds !== undefined
+                    ? ` · ${formatSourceTime(source.startSeconds)}`
+                    : ""}
+                </span>
                 <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
               </a>
             </li>
@@ -101,6 +117,7 @@ export default function LibraryFaqs() {
   const [faqs, setFaqs] = useState<Faq[]>([]);
   const [query, setQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -137,6 +154,8 @@ export default function LibraryFaqs() {
       && (!needle || `${faq.question} ${faq.synopsis ?? ""} ${faq.answer} ${faq.category}`.toLocaleLowerCase().includes(needle)),
     );
   }, [faqs, query, selectedCategory]);
+  const pageCount = Math.max(1, Math.ceil(filteredFaqs.length / PAGE_SIZE));
+  const pageFaqs = filteredFaqs.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   return (
     <div className="space-y-6">
@@ -148,11 +167,14 @@ export default function LibraryFaqs() {
         </p>
         <div className="mt-4 grid gap-2 sm:grid-cols-2">
           <label>
-            <span className="sr-only">Search FAQs</span>
+            <span className="sr-only">Search pastoral answers</span>
             <input
               type="search"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPage(0);
+              }}
               placeholder="Search questions and answers…"
               className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-900 px-4 text-base text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
             />
@@ -161,7 +183,10 @@ export default function LibraryFaqs() {
             <span className="sr-only">Filter by FAQ category</span>
             <select
               value={selectedCategory}
-              onChange={(event) => setSelectedCategory(event.target.value)}
+              onChange={(event) => {
+                setSelectedCategory(event.target.value);
+                setPage(0);
+              }}
               className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-900 px-4 text-base text-white focus:border-amber-400 focus:outline-none"
             >
               <option value="">All categories</option>
@@ -178,8 +203,12 @@ export default function LibraryFaqs() {
       {faqs.length ? "No published answers match those filters." : "No pastoral answers have been published yet."}
         </p>
       ) : (
+        <>
+        <p className="text-xs text-slate-500">
+      Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filteredFaqs.length)} of {filteredFaqs.length} answers
+        </p>
         <ul className="space-y-3">
-          {filteredFaqs.map((faq) => (
+      {pageFaqs.map((faq) => (
             <li key={faq.id} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-5">
               <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">{faq.category}</p>
               <details className="mt-1">
@@ -191,6 +220,26 @@ export default function LibraryFaqs() {
             </li>
           ))}
         </ul>
+        <nav aria-label="Pastoral answer pages" className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setPage((current) => Math.max(0, current - 1))}
+            disabled={page === 0}
+            className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <span className="text-sm text-slate-400">Page {page + 1} of {pageCount}</span>
+          <button
+            type="button"
+            onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}
+            disabled={page + 1 >= pageCount}
+            className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-40"
+          >
+            Next
+          </button>
+        </nav>
+        </>
       )}
     </div>
   );

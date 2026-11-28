@@ -1,0 +1,500 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { z } from "zod";
+import {
+  SermonPastoralDashboardSchema,
+  SermonPastoralRecordSchema,
+  type SermonPastoralQuestion,
+} from "@/lib/schemas/pastoral-qa";
+
+type Dashboard = z.infer<typeof SermonPastoralDashboardSchema>;
+type RecordState = z.infer<typeof SermonPastoralRecordSchema>;
+
+const ErrorSchema = z.object({ error: z.string() });
+const SermonFilterSchema = z.enum(["all", "unprocessed", "processed"]);
+
+async function responseError(response: Response, body: unknown): Promise<Error> {
+  const parsed = ErrorSchema.safeParse(body);
+  return new Error(parsed.success ? parsed.data.error : `Request failed (HTTP ${response.status}).`);
+}
+
+function formatTime(seconds: number): string {
+  const total = Math.floor(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60);
+  const remaining = total % 60;
+  if (hours) return `${hours}:${String(minutes % 60).padStart(2, "0")}:${String(remaining).padStart(2, "0")}`;
+  return `${minutes}:${String(remaining).padStart(2, "0")}`;
+}
+
+export default function DirectorPastoralQa() {
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [selectedVideoId, setSelectedVideoId] = useState("");
+  const [search, setSearch] = useState("");
+  const [sermonFilter, setSermonFilter] = useState<"all" | "unprocessed" | "processed">("all");
+  const [includeBooks, setIncludeBooks] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [progress, setProgress] = useState("");
+  const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const loadDashboard = useCallback(async (videoId?: string) => {
+    const query = videoId ? `?videoId=${encodeURIComponent(videoId)}` : "";
+    const response = await fetch(`/api/ebook/pastoral-qa${query}`, { cache: "no-store" });
+    const body: unknown = await response.json();
+    if (!response.ok) throw await responseError(response, body);
+    const parsed = SermonPastoralDashboardSchema.safeParse(body);
+    if (!parsed.success) throw new Error("Nexus Director returned an invalid sermon processing list.");
+    setDashboard(parsed.data);
+    setSelectedVideoId((current) => videoId ?? current ?? parsed.data.sermons[0]?.videoId ?? "");
+    setDirtyIds({});
+    return parsed.data;
+  }, []);
+
+  useEffect(() => {
+    loadDashboard()
+      .then((data) => {
+        const firstSermon = data.sermons[0]?.videoId;
+        if (firstSermon) return loadDashboard(firstSermon);
+        return undefined;
+      })
+      .catch((loadError: unknown) => setError(loadError instanceof Error ? loadError.message : "Could not load published sermons."))
+      .finally(() => setLoading(false));
+  }, [loadDashboard]);
+
+  const record = dashboard?.record ?? null;
+  const selectedSermon = dashboard?.sermons.find((sermon) => sermon.videoId === selectedVideoId);
+  const visibleSermons = useMemo(() => {
+    const needle = search.trim().toLocaleLowerCase();
+    return (dashboard?.sermons ?? []).filter((sermon) =>
+      (!needle || sermon.title.toLocaleLowerCase().includes(needle))
+      && (sermonFilter === "all" || sermon.processed === (sermonFilter === "processed")),
+    );
+  }, [dashboard?.sermons, search, sermonFilter]);
+  const sermonOptions = selectedSermon && !visibleSermons.some((sermon) => sermon.videoId === selectedSermon.videoId)
+    ? [selectedSermon, ...visibleSermons]
+    : visibleSermons;
+
+  async function postAction(input: unknown): Promise<unknown> {
+    const response = await fetch("/api/ebook/pastoral-qa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const body: unknown = await response.json();
+    if (!response.ok) throw await responseError(response, body);
+    return body;
+  }
+
+  async function refreshRecord(videoId = selectedVideoId) {
+    const next = await loadDashboard(videoId);
+    return next.record;
+  }
+
+  async function chooseSermon(videoId: string) {
+    setSelectedVideoId(videoId);
+    setError("");
+    setNotice("");
+    setLoading(true);
+    try {
+      await loadDashboard(videoId);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "Could not load this sermon.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function generateQuestions() {
+    if (!selectedVideoId) return;
+    setBusy("questions");
+    setProgress("Reading the full sermon transcript in sections…");
+    setError("");
+    setNotice("");
+    try {
+      const body = await postAction({ action: "generate", videoId: selectedVideoId });
+      const parsed = SermonPastoralRecordSchema.safeParse(body);
+      if (!parsed.success) throw new Error("Question generation returned an invalid sermon record.");
+      setDashboard((current) => current && ({ ...current, record: parsed.data }));
+      setNotice(`Generated ${parsed.data.questions.length} possible life questions from this sermon.`);
+    } catch (generationError) {
+      setError(generationError instanceof Error ? generationError.message : "Could not generate sermon questions.");
+    } finally {
+      setBusy("");
+      setProgress("");
+    }
+  }
+
+  async function setQuestionSelected(question: SermonPastoralQuestion, selected: boolean) {
+    if (!selectedVideoId) return;
+    setDashboard((current) => current?.record ? ({
+      ...current,
+      record: {
+        ...current.record,
+        questions: current.record.questions.map((item) => item.id === question.id ? { ...item, selected } : item),
+      },
+    }) : current);
+    setError("");
+    setBusy(`selection-${question.id}`);
+    try {
+      const body = await postAction({
+        action: "select",
+        videoId: selectedVideoId,
+        questionId: question.id,
+        selected,
+      });
+      const parsed = SermonPastoralRecordSchema.safeParse(body);
+      if (!parsed.success) throw new Error("Saving the question selection returned an invalid record.");
+      setDashboard((current) => current && ({ ...current, record: parsed.data }));
+    } catch (selectionError) {
+      setError(selectionError instanceof Error ? selectionError.message : "Could not save this selection.");
+      await refreshRecord().catch(() => undefined);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function answerQuestions(questions: SermonPastoralQuestion[]) {
+    if (!selectedVideoId || questions.length === 0) {
+      setError("Select at least one generated question to answer.");
+      return;
+    }
+    setBusy("answers");
+    setError("");
+    setNotice("");
+    let completed = 0;
+    try {
+      for (const question of questions) {
+        setProgress(`Answering question ${completed + 1} of ${questions.length}…`);
+        const body = await postAction({
+          action: "answer",
+          videoId: selectedVideoId,
+          questionId: question.id,
+          includeBooks,
+        });
+        const parsed = SermonPastoralRecordSchema.safeParse(body);
+        if (!parsed.success) throw new Error("Answer generation returned an invalid sermon record.");
+        setDashboard((current) => current && ({ ...current, record: parsed.data }));
+        completed += 1;
+      }
+      setNotice(`Generated ${completed} pastoral answer${completed === 1 ? "" : "s"} from this sermon.`);
+    } catch (answerError) {
+      setError(answerError instanceof Error
+        ? `${answerError.message}${completed ? ` ${completed} answer(s) were saved; retry to continue.` : ""}`
+        : "Could not generate the selected answers.");
+    } finally {
+      setBusy("");
+      setProgress("");
+    }
+  }
+
+  async function saveAnswer(question: SermonPastoralQuestion) {
+    if (!selectedVideoId || !question.synopsis?.trim() || !question.answer?.trim()) return;
+    setBusy(question.id);
+    setError("");
+    setNotice("");
+    try {
+      const body = await postAction({
+        action: "save-answer",
+        videoId: selectedVideoId,
+        questionId: question.id,
+        synopsis: question.synopsis,
+        answer: question.answer,
+      });
+      const parsed = SermonPastoralRecordSchema.safeParse(body);
+      if (!parsed.success) throw new Error("Saving the edited answer returned an invalid record.");
+      setDashboard((current) => current && ({ ...current, record: parsed.data }));
+      setDirtyIds((current) => ({ ...current, [question.id]: false }));
+      setNotice("Answer edits saved.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save the answer.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function publishAllAnswers() {
+    setBusy("publish");
+    setError("");
+    setNotice("");
+    try {
+      const body = z.object({
+        publishedCount: z.number().int().min(0),
+        updatedAt: z.string().datetime(),
+      }).parse(await postAction({ action: "publish" }));
+      setNotice(`Published one reader document with ${body.publishedCount} answers from all processed sermons.`);
+    } catch (publishError) {
+      setError(publishError instanceof Error ? publishError.message : "Could not publish the reader document.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function editQuestion(id: string, patch: Partial<SermonPastoralQuestion>) {
+    setDirtyIds((current) => ({ ...current, [id]: true }));
+    setDashboard((current) => current?.record ? ({
+      ...current,
+      record: {
+        ...current.record,
+        questions: current.record.questions.map((question) => question.id === id
+          ? { ...question, ...patch }
+          : question),
+      },
+    }) : current);
+  }
+
+  const selectedQuestions = record?.questions.filter((question) => question.selected) ?? [];
+  const answeredCount = record?.questions.filter((question) => question.answer).length ?? 0;
+  const processedCount = dashboard?.sermons.filter((sermon) => sermon.processed).length ?? 0;
+
+  return (
+    <div className="space-y-5">
+      <section className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-center">
+        <div>
+          <h2 className="text-lg font-semibold text-white">Process published sermons</h2>
+          <p className="mt-1 text-sm leading-relaxed text-slate-400">
+            Choose one sermon at a time. The agent reads every transcript section, suggests practical life questions, then answers the ones you choose.
+          </p>
+          <p className="mt-2 text-xs text-slate-500">
+            {dashboard?.sermons.length ?? 0} published sermons · {processedCount} processed
+          </p>
+        </div>
+        <div className="space-y-2">
+          <label className="block text-xs font-semibold text-slate-400">
+            Find a sermon
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search published sermon titles…"
+              className="mt-1 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+            />
+          </label>
+          <label className="block text-xs font-semibold text-slate-400">
+            Published sermon
+            <select
+              value={selectedVideoId}
+              onChange={(event) => void chooseSermon(event.target.value)}
+              disabled={loading || visibleSermons.length === 0}
+              className="mt-1 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+            >
+              <option value="">Select a sermon</option>
+              {sermonOptions.map((sermon) => (
+                <option key={sermon.videoId} value={sermon.videoId}>
+                  {sermon.title}{sermon.processed ? " · processed" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-xs font-semibold text-slate-400">
+            Show sermons
+            <select
+              value={sermonFilter}
+              onChange={(event) => {
+                const parsed = SermonFilterSchema.safeParse(event.target.value);
+                if (parsed.success) setSermonFilter(parsed.data);
+              }}
+              className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+            >
+              <option value="all">All published sermons</option>
+              <option value="unprocessed">Not processed yet</option>
+              <option value="processed">Already processed</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+        <div>
+          <h3 className="font-semibold text-white">Publish the combined reader document</h3>
+          <p className="mt-1 text-sm leading-relaxed text-slate-400">
+            Combine answered questions from every processed sermon into one searchable public page. Matching questions are combined with their sermon sources.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void publishAllAnswers()}
+          disabled={loading || busy !== ""}
+          className="min-h-12 rounded-xl bg-emerald-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
+        >
+          {busy === "publish" ? "Publishing…" : "Publish combined answers"}
+        </button>
+      </section>
+
+      {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-3 text-sm text-rose-200">{error}</p>}
+      {notice && <p role="status" className="rounded-xl border border-emerald-900 bg-emerald-950/30 p-3 text-sm text-emerald-200">{notice}</p>}
+      {progress && <p role="status" className="rounded-xl border border-cyan-900 bg-cyan-950/30 p-3 text-sm text-cyan-100">{progress}</p>}
+
+      {loading ? (
+        <p className="py-10 text-center text-sm text-slate-400">Loading published sermons…</p>
+      ) : dashboard?.sermons.length === 0 ? (
+        <p className="rounded-2xl border border-dashed border-slate-700 p-8 text-center text-sm text-slate-400">
+          No published sermons with transcript boundaries are available. Publish a sermon and set its sermon start and end in Video Studio first.
+        </p>
+      ) : selectedSermon ? (
+        <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/30 p-4 sm:p-5">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,0.8fr)] lg:items-start">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                {selectedSermon.processed ? "Previously processed" : "Ready to process"} · Sermon starts {formatTime(selectedSermon.sermonStartSeconds)}
+              </p>
+              <h3 className="mt-1 text-lg font-semibold text-white">{selectedSermon.title}</h3>
+              <a
+                href={`${selectedSermon.youtubeUrl}${selectedSermon.youtubeUrl.includes("?") ? "&" : "?"}t=${Math.floor(selectedSermon.sermonStartSeconds)}s`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-flex min-h-12 items-center text-sm font-semibold text-amber-300 underline underline-offset-2"
+              >
+                Watch this sermon
+              </a>
+            </div>
+            <div className="aspect-video overflow-hidden rounded-xl border border-slate-800 bg-black">
+              <iframe
+                title={`Watch ${selectedSermon.title}`}
+                src={`https://www.youtube-nocookie.com/embed/${selectedSermon.videoId}?start=${Math.floor(selectedSermon.sermonStartSeconds)}`}
+                className="h-full w-full"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-4">
+            <button
+              type="button"
+              onClick={() => void generateQuestions()}
+              disabled={busy !== ""}
+              className="min-h-12 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
+            >
+              {busy === "questions" ? "Reading this sermon…" : "Generate possible questions"}
+            </button>
+            <label className="flex min-h-12 items-center gap-2 px-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                checked={includeBooks}
+                onChange={(event) => setIncludeBooks(event.target.checked)}
+                className="h-5 w-5 accent-cyan-400"
+              />
+              Include published books when answering
+            </label>
+            <span className="text-xs text-slate-500">Questions always come from this sermon.</span>
+          </div>
+
+          {record && record.questions.length > 0 && (
+            <div className="space-y-3 border-t border-slate-800 pt-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h4 className="font-semibold text-white">Possible life questions</h4>
+                  <p className="mt-1 text-xs text-slate-500">{answeredCount} of {record.questions.length} answered</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void answerQuestions(record.questions)}
+                    disabled={busy !== ""}
+                    className="min-h-12 rounded-xl border border-cyan-700 px-4 text-sm font-semibold text-cyan-100 disabled:opacity-50"
+                  >
+                    Answer all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void answerQuestions(selectedQuestions)}
+                    disabled={busy !== "" || selectedQuestions.length === 0}
+                    className="min-h-12 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
+                  >
+                    Answer selected ({selectedQuestions.length})
+                  </button>
+                </div>
+              </div>
+              {record.questions.map((question) => {
+                const questionBusy = busy === question.id;
+                return (
+                  <article key={question.id} className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+                    <label className="flex min-h-12 cursor-pointer items-center gap-3">
+                      <input
+                        type="checkbox"
+                        checked={question.selected}
+                        disabled={busy !== ""}
+                        onChange={(event) => void setQuestionSelected(question, event.target.checked)}
+                        className="h-5 w-5 accent-cyan-400"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-300">{question.category}</span>
+                        <span className="block font-semibold text-white">{question.question}</span>
+                      </span>
+                      {question.answer && <span className="shrink-0 rounded-full border border-emerald-800 px-2 py-1 text-[10px] font-bold uppercase text-emerald-300">Answered</span>}
+                    </label>
+
+                    {question.answer ? (
+                      <div className="space-y-3 border-t border-slate-800 pt-3">
+                        <label className="block text-sm font-medium text-slate-300">
+                          Brief synopsis
+                          <textarea
+                            value={question.synopsis ?? ""}
+                            maxLength={800}
+                            rows={2}
+                            onChange={(event) => editQuestion(question.id, { synopsis: event.target.value })}
+                            className="mt-1 min-h-20 w-full rounded-xl border border-slate-700 bg-slate-900 p-3 text-base leading-relaxed text-white"
+                          />
+                        </label>
+                        <label className="block text-sm font-medium text-slate-300">
+                          Pastoral answer
+                          <textarea
+                            value={question.answer}
+                            maxLength={20000}
+                            rows={6}
+                            onChange={(event) => editQuestion(question.id, { answer: event.target.value })}
+                            className="mt-1 min-h-32 w-full rounded-xl border border-slate-700 bg-slate-900 p-3 text-base leading-relaxed text-white"
+                          />
+                        </label>
+                        {question.sources.length > 0 && (
+                          <ul className="space-y-2">
+                            {question.sources.map((source) => (
+                              <li key={`${source.ref}-${source.href}`}>
+                                <a
+                                  href={source.href}
+                                  target={source.href.startsWith("https://") ? "_blank" : undefined}
+                                  rel={source.href.startsWith("https://") ? "noreferrer" : undefined}
+                                  className="block min-h-12 rounded-lg border border-slate-800 p-3 text-sm"
+                                >
+                                  <span className="font-semibold text-amber-300">[{source.ref}] {source.title}</span>
+                                  <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
+                                </a>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {dirtyIds[question.id] && (
+                          <button
+                            type="button"
+                            onClick={() => void saveAnswer(question)}
+                            disabled={busy !== ""}
+                            className="min-h-12 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
+                          >
+                            {busy === question.id ? "Saving…" : "Save answer edits"}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-slate-500">
+                        Source excerpt: {formatTime(question.startSeconds)}–{formatTime(question.endSeconds)} in this sermon.
+                      </p>
+                    )}
+                    {questionBusy && <p role="status" className="text-sm text-cyan-200">Generating a sermon-grounded answer…</p>}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : (
+        <p className="rounded-2xl border border-dashed border-slate-700 p-8 text-center text-sm text-slate-400">
+          Select a published sermon to start processing it.
+        </p>
+      )}
+    </div>
+  );
+}
