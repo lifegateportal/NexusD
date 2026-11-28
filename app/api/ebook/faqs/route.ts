@@ -1,21 +1,24 @@
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { env } from "@/lib/env";
+import { generateSermonPastoralFaqs } from "@/lib/library-faq-generator";
 import { makeR2Client } from "@/lib/r2-storage";
 import {
   DirectorFaqCatalogSchema,
   DirectorFaqSchema,
   LibraryFaqCatalogSchema,
   LibraryFaqSchema,
-  STARTER_FAQS,
 } from "@/lib/schemas/library-faq";
 
 export const runtime = "nodejs";
+export const maxDuration = 300;
 
 const PRIVATE_KEY = "director/faqs/index.json";
 const PUBLIC_KEY = "published/faqs/index.json";
 const ActionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("generate"), includeBooks: z.boolean().default(false) }).strict(),
   z.object({ action: z.literal("save"), faq: DirectorFaqSchema }).strict(),
   z.object({ action: z.literal("publish"), faqId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/) }).strict(),
   z.object({ action: z.literal("unpublish"), faqId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/) }).strict(),
@@ -68,11 +71,7 @@ async function deleteObject(key: string): Promise<void> {
 async function readPrivateCatalog(): Promise<z.infer<typeof DirectorFaqCatalogSchema>> {
   const raw = await readJsonObject(PRIVATE_KEY);
   if (raw) return DirectorFaqCatalogSchema.parse(raw);
-  const now = new Date().toISOString();
-  return DirectorFaqCatalogSchema.parse({
-    updatedAt: now,
-    faqs: STARTER_FAQS.map((faq) => ({ ...faq, status: "draft", updatedAt: now })),
-  });
+  return DirectorFaqCatalogSchema.parse({ updatedAt: new Date().toISOString(), faqs: [] });
 }
 
 async function readPublicCatalog(): Promise<z.infer<typeof LibraryFaqCatalogSchema>> {
@@ -92,6 +91,15 @@ async function savePublic(faqs: z.infer<typeof LibraryFaqSchema>[]): Promise<voi
   const catalog = LibraryFaqCatalogSchema.parse({ updatedAt: new Date().toISOString(), faqs });
   if (faqs.length) await writeJsonObject(PUBLIC_KEY, catalog, true);
   else await deleteObject(PUBLIC_KEY);
+}
+
+function normalizeQuestion(question: string): string {
+  return question.toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function generatedFaqId(videoId: string, question: string): string {
+  const digest = createHash("sha256").update(`${videoId}:${normalizeQuestion(question)}`).digest("hex").slice(0, 24);
+  return `sermon-${digest}`;
 }
 
 export async function GET() {
@@ -125,6 +133,48 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (action.action === "generate") {
+      const catalog = await readPrivateCatalog();
+      const retainedFaqs = catalog.faqs.filter((faq) => !faq.generated || faq.status === "published");
+      const remainingSlots = 100 - retainedFaqs.length;
+      if (remainingSlots < 1) {
+        return NextResponse.json(
+          { error: "The Director list has reached its 100-answer limit. Remove older items before generating more." },
+          { status: 409 },
+        );
+      }
+
+      const generated = await generateSermonPastoralFaqs({
+        includeBooks: action.includeBooks,
+        maxQuestions: remainingSlots,
+        excludeQuestions: retainedFaqs.map((faq) => faq.question),
+      });
+      if (generated.length === 0) {
+        return NextResponse.json(
+          { error: "The published sermons did not support any new daily-life pastoral questions." },
+          { status: 422 },
+        );
+      }
+
+      const now = new Date().toISOString();
+      const generatedFaqs = generated.map((item) => {
+        const videoId = item.sources.find((source) => source.kind === "video")?.videoId;
+        if (!videoId) throw new Error("A generated pastoral answer is missing its exact sermon video source.");
+        return DirectorFaqSchema.parse({
+          id: generatedFaqId(videoId, item.question),
+          category: item.category,
+          question: item.question,
+          synopsis: item.synopsis,
+          answer: item.answer,
+          sources: item.sources,
+          status: "draft",
+          updatedAt: now,
+          generated: true,
+        });
+      });
+      return NextResponse.json(await savePrivate([...retainedFaqs, ...generatedFaqs]));
+    }
+
     const catalog = await readPrivateCatalog();
     const now = new Date().toISOString();
     if (action.action === "save") {
@@ -153,6 +203,7 @@ export async function POST(request: NextRequest) {
         id: faq.id,
         category: faq.category,
         question: faq.question,
+        ...(faq.synopsis ? { synopsis: faq.synopsis } : {}),
         answer: faq.answer,
         sources: faq.sources,
         publishedAt: now,

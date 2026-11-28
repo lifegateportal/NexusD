@@ -15,6 +15,7 @@ type Action = "publish" | "unpublish" | "delete";
 const ErrorSchema = z.object({ error: z.string() });
 const GeneratedAnswerSchema = z.object({
   answer: z.string().min(1),
+  synopsis: z.string().min(1).max(800).optional(),
   sources: z.array(LibraryFaqSourceSchema).min(1).max(12),
 }).strict();
 
@@ -30,6 +31,7 @@ export default function DirectorFaqs() {
   const [dirtyFaqIds, setDirtyFaqIds] = useState<Record<string, boolean>>({});
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [includeBooks, setIncludeBooks] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -54,7 +56,7 @@ export default function DirectorFaqs() {
     setCatalog((current) => current && ({
       ...current,
       faqs: current.faqs.map((faq) => faq.id === id
-        ? { ...faq, ...patch, status: "draft" as const }
+        ? { ...faq, ...patch, status: "draft" as const, generated: false }
         : faq),
     }));
   }
@@ -71,6 +73,21 @@ export default function DirectorFaqs() {
     if (!parsed.success) throw new Error("The FAQ operation returned an invalid catalog.");
     setCatalog(parsed.data);
     return parsed.data;
+  }
+
+  async function generatePastoralFaqs() {
+    setBusyId("__generate__");
+    setError("");
+    setNotice("");
+    try {
+      const generated = await postAction({ action: "generate", includeBooks });
+      const draftCount = generated.faqs.filter((faq) => faq.generated && faq.status === "draft").length;
+      setNotice(`Generated ${draftCount} sermon-grounded draft answers. Review their sources before publishing.`);
+    } catch (generateError) {
+      setError(generateError instanceof Error ? generateError.message : "Could not generate pastoral answers.");
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function saveFaq(faq: Faq) {
@@ -100,18 +117,32 @@ export default function DirectorFaqs() {
       const response = await fetch("/api/library/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: editableFaq.question, purpose: "faq", scope: "all" }),
+        body: JSON.stringify({
+          query: editableFaq.question,
+          purpose: "faq",
+          scope: includeBooks ? "all" : "videos",
+        }),
       });
       const body: unknown = await response.json();
       if (!response.ok) throw await responseError(response, body);
       const generated = GeneratedAnswerSchema.safeParse(body);
       if (!generated.success) {
-        const answerOnly = z.object({ answer: z.string().min(1), sources: z.array(LibraryFaqSourceSchema).max(12) }).safeParse(body);
+        const answerOnly = z.object({
+          answer: z.string().min(1),
+          synopsis: z.string().min(1).max(800).optional(),
+          sources: z.array(LibraryFaqSourceSchema).max(12),
+        }).safeParse(body);
         if (!answerOnly.success) throw new Error("The library could not generate a source-backed answer. Check that relevant books or videos are published.");
         if (answerOnly.data.sources.length === 0) throw new Error("No matching published book or video sources were found for this question.");
         const saved = await postAction({
           action: "save",
-          faq: { ...editableFaq, answer: answerOnly.data.answer, sources: answerOnly.data.sources, status: "draft" },
+          faq: {
+            ...editableFaq,
+            ...(answerOnly.data.synopsis ? { synopsis: answerOnly.data.synopsis } : {}),
+            answer: answerOnly.data.answer,
+            sources: answerOnly.data.sources,
+            status: "draft",
+          },
         });
         setDirtyFaqIds((current) => ({ ...current, [faq.id]: false }));
         setNotice(`Generated and saved a private answer for “${saved.faqs.find((item) => item.id === faq.id)?.question ?? faq.question}”. Review it before publishing.`);
@@ -119,7 +150,13 @@ export default function DirectorFaqs() {
       }
       const saved = await postAction({
         action: "save",
-        faq: { ...editableFaq, answer: generated.data.answer, sources: generated.data.sources, status: "draft" },
+        faq: {
+          ...editableFaq,
+          ...(generated.data.synopsis ? { synopsis: generated.data.synopsis } : {}),
+          answer: generated.data.answer,
+          sources: generated.data.sources,
+          status: "draft",
+        },
       });
       setDirtyFaqIds((current) => ({ ...current, [faq.id]: false }));
       setNotice(`Generated and saved a private answer for “${saved.faqs.find((item) => item.id === faq.id)?.question ?? faq.question}”. Review it before publishing.`);
@@ -183,19 +220,39 @@ export default function DirectorFaqs() {
     <div className="space-y-5">
       <section className="grid gap-3 rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:grid-cols-[1fr_auto] sm:items-center sm:p-6">
         <div>
-          <h2 className="text-lg font-semibold text-white">FAQ publishing</h2>
+          <h2 className="text-lg font-semibold text-white">Pastoral answer publishing</h2>
           <p className="mt-1 text-sm leading-relaxed text-slate-400">
-            Edit the questions, generate answers from published books and video transcripts, review their citations, then publish selected FAQs.
+            Generate practical questions from every published sermon, review source-backed answers, then publish them for readers.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={addFaq}
-          disabled={loading || faqs.length >= 100}
-          className="min-h-12 rounded-xl bg-cyan-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
-        >
-          + Add FAQ
-        </button>
+        <div className="grid gap-2 sm:justify-items-end lg:w-72 lg:gap-3">
+          <label className="flex min-h-12 items-center gap-3 text-sm text-slate-300">
+            <input
+              type="checkbox"
+              checked={includeBooks}
+              onChange={(event) => setIncludeBooks(event.target.checked)}
+              className="h-5 w-5 accent-cyan-400"
+            />
+            <span>Include published books when answering</span>
+          </label>
+          <p className="text-xs text-slate-500">Questions always come from sermon teaching.</p>
+          <button
+            type="button"
+            onClick={() => void generatePastoralFaqs()}
+            disabled={loading || busyId !== null}
+            className="min-h-12 rounded-xl bg-cyan-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
+          >
+            {busyId === "__generate__" ? "Reviewing every sermon…" : "Generate pastoral answers"}
+          </button>
+          <button
+            type="button"
+            onClick={addFaq}
+            disabled={loading || busyId !== null || faqs.length >= 100}
+            className="min-h-12 rounded-xl border border-slate-700 px-5 text-sm font-semibold text-slate-200 disabled:opacity-50"
+          >
+            + Add manual answer
+          </button>
+        </div>
       </section>
 
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
@@ -261,10 +318,22 @@ export default function DirectorFaqs() {
                         rows={2}
                         onChange={(event) => updateFaq(faq.id, {
                           question: event.target.value,
+                          synopsis: undefined,
                           answer: undefined,
                           sources: [],
                         })}
                         className="mt-1 min-h-20 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-base text-white"
+                      />
+                    </label>
+                    <label className="block text-sm font-medium text-slate-300">
+                      Brief synopsis
+                      <textarea
+                        value={faq.synopsis ?? ""}
+                        maxLength={800}
+                        rows={2}
+                        onChange={(event) => updateFaq(faq.id, { synopsis: event.target.value })}
+                        placeholder="A short overview of the teaching behind this answer."
+                        className="mt-1 min-h-20 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-base leading-relaxed text-white"
                       />
                     </label>
                     <label className="block text-sm font-medium text-slate-300">

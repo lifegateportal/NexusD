@@ -2,8 +2,8 @@ import LibraryNav from "../LibraryNav";
 import LibraryFaqs from "./LibraryFaqs";
 
 export const metadata = {
-  title: "FAQs | Pastor Josh Digital Library",
-  description: "Browse published answers grounded in Pastor Josh Digital Library books and video transcripts.",
+  title: "Pastoral Answers | Pastor Josh Digital Library",
+  description: "Read pastoral answers grounded in sermon teaching, with links to the source videos.",
 };
 
 export default function LibraryFaqsPage() {

@@ -60,7 +60,7 @@ export default function DirectorLibraryWorkspace({
 
           <div role="tablist" aria-label="Library tools" className="mb-5 flex gap-2 border-b border-slate-800">
             {([
-              ["faqs", "FAQs"],
+              ["faqs", "Pastoral answers"],
               ["videos", "Video Studio"],
               ["appearance", "Appearance"],
             ] as const).map(([value, label]) => (

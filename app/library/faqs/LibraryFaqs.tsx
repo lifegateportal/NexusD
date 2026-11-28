@@ -36,6 +36,12 @@ function FaqAnswer({ faq }: { faq: Faq }) {
   const blocks = faq.answer.replace(/\r\n?/g, "\n").split(/\n{2,}/).map((block) => block.trim()).filter(Boolean);
   return (
     <div className="space-y-3 border-t border-slate-800 pt-4 text-sm leading-7 text-slate-300">
+      {faq.synopsis && (
+        <p className="rounded-xl border border-cyan-900/60 bg-cyan-950/20 p-3 text-sm leading-relaxed text-cyan-100">
+          <span className="mr-2 font-semibold text-cyan-300">In brief:</span>
+          {renderAnswerLine(faq.synopsis, faq, "synopsis")}
+        </p>
+      )}
       {blocks.map((block, index) => {
         const lines = block.split("\n");
         const heading = lines[0].match(/^#{1,3}\s+(.+)$/);
@@ -128,7 +134,7 @@ export default function LibraryFaqs() {
     const needle = query.trim().toLocaleLowerCase();
     return faqs.filter((faq) =>
       (!selectedCategory || faq.category === selectedCategory)
-      && (!needle || `${faq.question} ${faq.answer} ${faq.category}`.toLocaleLowerCase().includes(needle)),
+      && (!needle || `${faq.question} ${faq.synopsis ?? ""} ${faq.answer} ${faq.category}`.toLocaleLowerCase().includes(needle)),
     );
   }, [faqs, query, selectedCategory]);
 
@@ -136,9 +142,9 @@ export default function LibraryFaqs() {
     <div className="space-y-6">
       <header className="border-b border-slate-800 pb-6">
         <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-400">PJDL</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Frequently asked questions</h1>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Pastoral answers</h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
-          Browse published answers grounded in the Library’s books and video transcripts.
+          Read practical answers grounded in sermon teaching, with direct links to watch each source.
         </p>
         <div className="mt-4 grid gap-2 sm:grid-cols-2">
           <label>
@@ -166,10 +172,10 @@ export default function LibraryFaqs() {
       </header>
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-4 text-sm text-rose-200">{error}</p>}
       {loading ? (
-        <p className="py-12 text-center text-sm text-slate-400">Loading published FAQs…</p>
+        <p className="py-12 text-center text-sm text-slate-400">Loading pastoral answers…</p>
       ) : filteredFaqs.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-slate-700 p-10 text-center text-sm text-slate-400">
-          {faqs.length ? "No published FAQs match those filters." : "No FAQs have been published yet."}
+      {faqs.length ? "No published answers match those filters." : "No pastoral answers have been published yet."}
         </p>
       ) : (
         <ul className="space-y-3">

@@ -25,7 +25,7 @@ function HeroActions({ accent, light, showAskLibrary }: {
         Browse videos
       </Link>
       <Link href="/library/faqs" className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl border px-3 text-center text-base font-semibold transition-colors sm:w-auto sm:px-5 ${light ? "border-slate-300 bg-white/70 text-slate-800 hover:bg-white" : "border-white/20 bg-slate-950/40 text-white hover:bg-slate-950/70"}`}>
-        Browse FAQs
+        Read pastoral answers
       </Link>
       <Link href="/library/books" className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl border px-3 text-center text-base font-semibold transition-colors sm:w-auto sm:px-5 ${light ? "border-slate-300 bg-white/70 text-slate-800 hover:bg-white" : "border-white/20 bg-slate-950/40 text-white hover:bg-slate-950/70"}`}>
         Browse books

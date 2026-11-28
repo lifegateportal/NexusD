@@ -6,7 +6,7 @@ const links = [
   { href: "/library", label: "Welcome", icon: "⌂" },
   { href: "/library/books", label: "Books", icon: "▤" },
   { href: "/library/ask", label: "Ask the library", icon: "✳" },
-  { href: "/library/faqs", label: "FAQs", icon: "?" },
+  { href: "/library/faqs", label: "Pastoral answers", icon: "?" },
   { href: "/library/videos", label: "Videos", icon: "▷" },
   { href: "/library/shorts", label: "Shorts", icon: "▸" },
   { href: "/library/trailers", label: "Trailers", icon: "▶" },
