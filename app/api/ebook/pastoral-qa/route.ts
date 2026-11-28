@@ -199,7 +199,7 @@ function questionId(videoId: string, question: string): string {
     .update(`${videoId}:${question.toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`)
     .digest("hex")
     .slice(0, 24);
-  return `sermon-${videoId}-${hash}`;
+  return `sermon-${hash}`;
 }
 
 function validateEditedCitations(text: string, allowed: Set<string>, label: string): void {
