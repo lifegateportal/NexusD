@@ -98,12 +98,16 @@ function FaqAnswer({ faq }: { faq: Faq }) {
                 className="block min-h-12 rounded-lg border border-slate-800 bg-slate-950/60 p-3"
               >
                 <span className="block text-xs font-semibold text-cyan-200">
-                  [{source.ref}] {source.kind === "video" ? "Watch sermon" : "Read book"}: {source.title}
+                  [{source.ref}] {source.kind === "video" ? "Watch Pastor Joshua's sermon" : "Read book"}: {source.title}
                   {source.kind === "video" && source.startSeconds !== undefined
-                    ? ` · ${formatSourceTime(source.startSeconds)}`
+                    ? ` · ${formatSourceTime(source.startSeconds)}${source.endSeconds !== undefined
+                      ? `–${formatSourceTime(source.endSeconds)}`
+                      : ""}`
                     : ""}
                 </span>
-                <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
+                {source.kind === "book" && (
+                  <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
+                )}
               </a>
             </li>
           ))}

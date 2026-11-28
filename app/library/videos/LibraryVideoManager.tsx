@@ -1,20 +1,33 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import LibraryYouTubePlayer from "@/app/components/LibraryYouTubePlayer";
 import { isSermonClip, LibraryVideoCatalogSchema } from "@/lib/schemas/library-video";
 
 type Video = z.infer<typeof LibraryVideoCatalogSchema>["videos"][number];
+type PlaybackRequest = {
+  videoId: string;
+  startSeconds?: number;
+  endSeconds?: number;
+};
 const ErrorSchema = z.object({ error: z.string() });
+
+function parsePlaybackTime(value: string | null): number | undefined {
+  if (value === null || value.trim() === "") return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
 
 export default function LibraryVideoManager() {
   const [videos, setVideos] = useState<Video[]>([]);
-  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [activePlayback, setActivePlayback] = useState<PlaybackRequest | null>(null);
   const [query, setQuery] = useState("");
   const [selectedPlaylist, setSelectedPlaylist] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const activeVideoCardRef = useRef<HTMLLIElement>(null);
+  const scrollToRequestedVideoRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -32,7 +45,21 @@ export default function LibraryVideoManager() {
           const requestedVideoId = new URLSearchParams(window.location.search).get("video");
           const requestedVideo = parsed.data.videos.find((video) => video.videoId === requestedVideoId);
           if (requestedVideo && isSermonClip(requestedVideo)) {
-            setActiveVideoId(requestedVideo.videoId);
+            const params = new URLSearchParams(window.location.search);
+            const startSeconds = requestedVideo.sermonStartSeconds ?? 0;
+            const endSeconds = requestedVideo.sermonEndSeconds ?? startSeconds;
+            const requestedStart = parsePlaybackTime(params.get("start"));
+            const requestedEnd = parsePlaybackTime(params.get("end"));
+            const boundedStart = Math.max(startSeconds, requestedStart ?? startSeconds);
+            const boundedEnd = Math.min(endSeconds, requestedEnd ?? endSeconds);
+            setActivePlayback(boundedEnd > boundedStart
+              ? { videoId: requestedVideo.videoId, startSeconds: boundedStart, endSeconds: boundedEnd }
+              : {
+                videoId: requestedVideo.videoId,
+                startSeconds,
+                endSeconds,
+              });
+            scrollToRequestedVideoRef.current = true;
           }
         }
       })
@@ -44,6 +71,13 @@ export default function LibraryVideoManager() {
       });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!loading && activePlayback && scrollToRequestedVideoRef.current) {
+      activeVideoCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollToRequestedVideoRef.current = false;
+    }
+  }, [activePlayback, loading]);
 
   const playlists = useMemo(
     () => [...new Set(videos.flatMap((video) => video.playlists))].sort((a, b) => a.localeCompare(b)),
@@ -107,11 +141,12 @@ export default function LibraryVideoManager() {
       ) : (
         <ul className="grid items-start gap-5 sm:grid-cols-2 xl:grid-cols-3">
           {filteredVideos.map((video) => {
-            const isPlaying = activeVideoId === video.videoId;
+            const isPlaying = activePlayback?.videoId === video.videoId;
             const hasSermonBoundary = isSermonClip(video);
             return (
               <li
                 key={video.videoId}
+                ref={isPlaying ? activeVideoCardRef : undefined}
                 className={`rounded-2xl border border-slate-800 bg-slate-900/50 ${isPlaying ? "" : "overflow-hidden"}`}
               >
                 <div className={isPlaying ? "bg-slate-950 p-3" : "relative aspect-video bg-slate-950"}>
@@ -119,14 +154,19 @@ export default function LibraryVideoManager() {
                     <LibraryYouTubePlayer
                       videoId={video.videoId}
                       title={video.title}
-                      startSeconds={video.sermonStartSeconds}
-                      endSeconds={video.sermonEndSeconds}
-                      onClose={() => setActiveVideoId(null)}
+                      startSeconds={activePlayback.startSeconds}
+                      endSeconds={activePlayback.endSeconds}
+                      initialTimeSeconds={activePlayback.startSeconds}
+                      onClose={() => setActivePlayback(null)}
                     />
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setActiveVideoId(video.videoId)}
+                      onClick={() => setActivePlayback({
+                        videoId: video.videoId,
+                        startSeconds: video.sermonStartSeconds,
+                        endSeconds: video.sermonEndSeconds,
+                      })}
                       className="group relative flex h-full w-full items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
                       aria-label={`Play ${video.title}`}
                     >

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
+import { libraryVideoHref } from "@/lib/library-video-url";
 import {
   SermonPastoralDashboardSchema,
   SermonPastoralRecordSchema,
@@ -339,16 +340,18 @@ export default function DirectorPastoralQa() {
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,0.8fr)] lg:items-start">
             <div>
               <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                {selectedSermon.processed ? "Previously processed" : "Ready to process"} · Sermon starts {formatTime(selectedSermon.sermonStartSeconds)}
+                {selectedSermon.processed ? "Previously processed" : "Ready to process"} · Pastor Joshua's sermon starts {formatTime(selectedSermon.sermonStartSeconds)}
               </p>
               <h3 className="mt-1 text-lg font-semibold text-white">{selectedSermon.title}</h3>
               <a
-                href={`${selectedSermon.youtubeUrl}${selectedSermon.youtubeUrl.includes("?") ? "&" : "?"}t=${Math.floor(selectedSermon.sermonStartSeconds)}s`}
-                target="_blank"
-                rel="noreferrer"
+                href={libraryVideoHref({
+                  videoId: selectedSermon.videoId,
+                  startSeconds: selectedSermon.sermonStartSeconds,
+                  endSeconds: selectedSermon.sermonEndSeconds,
+                })}
                 className="mt-2 inline-flex min-h-12 items-center text-sm font-semibold text-amber-300 underline underline-offset-2"
               >
-                Watch this sermon
+                Watch Pastor Joshua's sermon in the Library
               </a>
             </div>
             <div className="aspect-video overflow-hidden rounded-xl border border-slate-800 bg-black">
@@ -460,7 +463,9 @@ export default function DirectorPastoralQa() {
                                   rel={source.href.startsWith("https://") ? "noreferrer" : undefined}
                                   className="block min-h-12 rounded-lg border border-slate-800 p-3 text-sm"
                                 >
-                                  <span className="font-semibold text-amber-300">[{source.ref}] {source.title}</span>
+                                  <span className="font-semibold text-amber-300">
+                                    [{source.ref}] {source.kind === "video" ? "Pastor Joshua · " : ""}{source.title}
+                                  </span>
                                   <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
                                 </a>
                               </li>

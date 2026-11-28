@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { env } from "@/lib/env";
+import { libraryVideoHref } from "@/lib/library-video-url";
 import { answerSermonQuestion, generateQuestionsForSermon, loadPublishedSermon } from "@/lib/pastoral-qa";
 import { makeR2Client } from "@/lib/r2-storage";
 import {
@@ -247,11 +248,27 @@ function mergePublishedAnswers(records: SermonPastoralRecord[]) {
     const sourceRefs = new Map<string, string>();
     let hasSourceOverflow = false;
     for (const source of question.sources) {
-      const existing = target.sources.find((item) => item.kind === source.kind && item.href === source.href);
+      if (source.kind === "video" && !source.videoId) {
+        throw new Error(`The sermon source for "${question.question}" is missing its Library video ID.`);
+      }
+      const publishableSource = source.kind === "video" && source.videoId
+        ? {
+          ...source,
+          excerpt: "",
+          href: libraryVideoHref({
+            videoId: source.videoId,
+            startSeconds: source.startSeconds,
+            endSeconds: source.endSeconds,
+          }),
+        }
+        : source;
+      const existing = target.sources.find((item) =>
+        item.kind === publishableSource.kind && item.href === publishableSource.href,
+      );
       if (existing) {
         sourceRefs.set(source.ref, existing.ref);
       } else if (target.sources.length < 12) {
-        const nextSource = { ...source, ref: `S${target.sources.length + 1}` };
+        const nextSource = { ...publishableSource, ref: `S${target.sources.length + 1}` };
         target.sources.push(nextSource);
         sourceRefs.set(source.ref, nextSource.ref);
       } else {
@@ -265,7 +282,17 @@ function mergePublishedAnswers(records: SermonPastoralRecord[]) {
         question: question.question,
         synopsis: question.synopsis,
         answer: question.answer,
-        sources: question.sources,
+        sources: question.sources.map((source) => source.kind === "video" && source.videoId
+          ? {
+            ...source,
+            excerpt: "",
+            href: libraryVideoHref({
+              videoId: source.videoId,
+              startSeconds: source.startSeconds,
+              endSeconds: source.endSeconds,
+            }),
+          }
+          : source),
         updatedAt: record.updatedAt,
         publishedAt,
       }));
