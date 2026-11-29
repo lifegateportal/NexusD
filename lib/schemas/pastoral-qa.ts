@@ -13,6 +13,29 @@ export const SermonPastoralQuestionSchema = z.object({
   sources: z.array(LibraryFaqSourceSchema).max(12),
 }).strict();
 
+export const PastoralProcessingSettingsSchema = z.object({
+  questionsPerVideo: z.number().int().min(1).max(20).default(6),
+  answerMaxWords: z.number().int().min(50).max(1200).default(180),
+  sourceClipMaxSeconds: z.number().int().min(60).max(600).default(120),
+  organizationInstructions: z.string().trim().max(1200).default(""),
+}).strict();
+
+export const PastoralAgentChatMessageSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().trim().min(1).max(2000),
+}).strict();
+
+export const PastoralAgentChatRequestSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  history: z.array(PastoralAgentChatMessageSchema).max(12).default([]),
+}).strict();
+
+export const PastoralAgentChatResponseSchema = z.object({
+  reply: z.string().trim().min(1).max(2000),
+  settings: PastoralProcessingSettingsSchema,
+  settingsChanged: z.boolean(),
+}).strict();
+
 export const SermonPastoralRecordSchema = z.object({
   videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
   videoTitle: z.string().trim().min(1).max(200),
@@ -38,6 +61,7 @@ export const SermonPastoralDashboardSchema = z.object({
     answeredCount: z.number().int().min(0),
   }).strict()).max(500),
   record: SermonPastoralRecordSchema.nullable(),
+  processingSettings: PastoralProcessingSettingsSchema.default({}),
 }).strict();
 
 export const PastoralTopicUpdateSchema = z.object({
@@ -62,3 +86,5 @@ export type SermonPastoralRecord = z.infer<typeof SermonPastoralRecordSchema>;
 export type SermonPastoralQuestion = z.infer<typeof SermonPastoralQuestionSchema>;
 export type PublishedPastoralAnswerCatalog = z.infer<typeof PublishedPastoralAnswerCatalogSchema>;
 export type PastoralTopicProposal = z.infer<typeof PastoralTopicProposalSchema>;
+export type PastoralProcessingSettings = z.infer<typeof PastoralProcessingSettingsSchema>;
+export type PastoralAgentChatMessage = z.infer<typeof PastoralAgentChatMessageSchema>;

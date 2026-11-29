@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { env } from "@/lib/env";
 import { libraryVideoHref } from "@/lib/library-video-url";
+import { readPastoralProcessingSettings } from "@/lib/pastoral-qa-store";
 import {
   answerSermonQuestion,
   categorizePastoralQuestions,
@@ -177,7 +178,11 @@ async function buildDashboard(selectedVideoId?: string) {
   if (!base) throw new Error("The published library is not configured.");
   const response = await fetch(`${base}/published/videos/index.json`, { cache: "no-store" });
   if (response.status === 404) {
-    return SermonPastoralDashboardSchema.parse({ sermons: [], record: null });
+    return SermonPastoralDashboardSchema.parse({
+      sermons: [],
+      record: null,
+      processingSettings: await readPastoralProcessingSettings(),
+    });
   }
   if (!response.ok) throw new Error(`The published video catalog failed with HTTP ${response.status}.`);
   const catalog = LibraryVideoCatalogSchema.parse(await response.json() as unknown);
@@ -210,6 +215,7 @@ async function buildDashboard(selectedVideoId?: string) {
       };
     }),
     record: selectedRecord,
+    processingSettings: await readPastoralProcessingSettings(),
   });
   return dashboard;
 }
@@ -380,7 +386,8 @@ export async function POST(request: NextRequest) {
     if (action.action === "generate") {
       const video = await loadPublishedSermon(action.videoId);
       const existing = await readRecord(action.videoId);
-      const generated = await generateQuestionsForSermon(video);
+      const settings = await readPastoralProcessingSettings();
+      const generated = await generateQuestionsForSermon(video, settings);
       const questions = [...(existing?.questions ?? [])];
       const existingById = new Map(questions.map((question, index) => [question.id, index]));
       for (const item of generated) {
@@ -473,6 +480,7 @@ export async function POST(request: NextRequest) {
         startSeconds: question.startSeconds,
         endSeconds: question.endSeconds,
         includeBooks: action.includeBooks,
+        settings: await readPastoralProcessingSettings(),
       });
       const now = new Date().toISOString();
       const updated = SermonPastoralRecordSchema.parse({
@@ -508,7 +516,10 @@ export async function POST(request: NextRequest) {
       if (questions.length > 200) {
         throw new Error("Select fewer processed sermons; the agent can organize up to 200 questions at a time.");
       }
-      const suggestions = await categorizePastoralQuestions(questions);
+      const suggestions = await categorizePastoralQuestions(
+        questions,
+        await readPastoralProcessingSettings(),
+      );
       const categories = new Map(suggestions.map((suggestion) => [suggestion.questionId, suggestion.category]));
       return NextResponse.json({
         assignments: records.flatMap((record) => record.questions.map((question) => {

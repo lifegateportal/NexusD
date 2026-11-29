@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { libraryVideoHref } from "@/lib/library-video-url";
 import {
+  PastoralAgentChatMessageSchema,
+  PastoralAgentChatResponseSchema,
   PastoralTopicProposalSchema,
   SermonPastoralDashboardSchema,
   SermonPastoralRecordSchema,
@@ -13,6 +15,7 @@ import {
 type Dashboard = z.infer<typeof SermonPastoralDashboardSchema>;
 type RecordState = z.infer<typeof SermonPastoralRecordSchema>;
 type TopicProposal = z.infer<typeof PastoralTopicProposalSchema>;
+type AgentChatMessage = z.infer<typeof PastoralAgentChatMessageSchema>;
 
 const ErrorSchema = z.object({ error: z.string() });
 const SermonFilterSchema = z.enum(["all", "unprocessed", "processed"]);
@@ -40,6 +43,9 @@ export default function DirectorPastoralQa() {
   const [selectedVideoId, setSelectedVideoId] = useState("");
   const [selectedTopicVideoIds, setSelectedTopicVideoIds] = useState<string[]>([]);
   const [topicProposal, setTopicProposal] = useState<TopicProposal | null>(null);
+  const [agentMessages, setAgentMessages] = useState<AgentChatMessage[]>([]);
+  const [agentInput, setAgentInput] = useState("");
+  const [agentBusy, setAgentBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [sermonFilter, setSermonFilter] = useState<"all" | "unprocessed" | "processed">("all");
   const [includeBooks, setIncludeBooks] = useState(false);
@@ -104,6 +110,43 @@ export default function DirectorPastoralQa() {
     return body;
   }
 
+  async function sendAgentMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const message = agentInput.trim();
+    if (!message || agentBusy) return;
+    const history = agentMessages.slice(-8);
+    const userMessage: AgentChatMessage = { role: "user", content: message };
+    setAgentMessages((current) => [...current, userMessage].slice(-12));
+    setAgentInput("");
+    setAgentBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/ebook/pastoral-qa/agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message, history }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw await responseError(response, body);
+      const parsed = PastoralAgentChatResponseSchema.safeParse(body);
+      if (!parsed.success) throw new Error("The processing assistant returned an invalid response.");
+      setDashboard((current) => current
+        ? { ...current, processingSettings: parsed.data.settings }
+        : current);
+      const assistantMessage: AgentChatMessage = { role: "assistant", content: parsed.data.reply };
+      setAgentMessages((current) => [
+        ...current,
+        assistantMessage,
+      ].slice(-12));
+      if (parsed.data.settingsChanged) setNotice("Processing preferences saved. They will guide future generation and topic suggestions.");
+    } catch (agentError) {
+      setError(agentError instanceof Error ? agentError.message : "Could not contact the processing assistant.");
+    } finally {
+      setAgentBusy(false);
+    }
+  }
+
   async function refreshRecord(videoId = selectedVideoId) {
     const next = await loadDashboard(videoId);
     return next.record;
@@ -134,7 +177,7 @@ export default function DirectorPastoralQa() {
       const parsed = SermonPastoralRecordSchema.safeParse(body);
       if (!parsed.success) throw new Error("Question generation returned an invalid sermon record.");
       setDashboard((current) => current && ({ ...current, record: parsed.data }));
-      setNotice(`Generated ${parsed.data.questions.length} possible life questions from this sermon.`);
+      setNotice(`Updated questions for this sermon. ${parsed.data.questions.length} question${parsed.data.questions.length === 1 ? "" : "s"} are currently stored; new generation follows your saved per-video limit.`);
     } catch (generationError) {
       setError(generationError instanceof Error ? generationError.message : "Could not generate sermon questions.");
     } finally {
@@ -358,6 +401,78 @@ export default function DirectorPastoralQa() {
 
   return (
     <div className="space-y-5">
+      <section className="space-y-4 rounded-2xl border border-cyan-900/70 bg-slate-900/50 p-4 sm:p-5">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-300">Library processing agent</p>
+          <h2 className="mt-1 text-lg font-semibold text-white">Set your processing preferences by chatting</h2>
+          <p className="mt-1 text-sm leading-relaxed text-slate-400">
+            Ask for fewer or more questions per new sermon, shorter or longer answer clips, a preferred answer length, or a topic organization style. Clear changes are saved to the server automatically. Existing answers are not rewritten; regenerate or use the topic organizer and publish when you want updates.
+          </p>
+        </div>
+        {dashboard?.processingSettings && (
+          <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <dt className="text-slate-500">Questions / sermon</dt>
+              <dd className="mt-1 font-semibold text-cyan-100">{dashboard.processingSettings.questionsPerVideo}</dd>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <dt className="text-slate-500">Answer limit</dt>
+              <dd className="mt-1 font-semibold text-cyan-100">{dashboard.processingSettings.answerMaxWords} words</dd>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <dt className="text-slate-500">Source clip limit</dt>
+              <dd className="mt-1 font-semibold text-cyan-100">{dashboard.processingSettings.sourceClipMaxSeconds} sec</dd>
+            </div>
+            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+              <dt className="text-slate-500">Organization guide</dt>
+              <dd className="mt-1 line-clamp-2 font-semibold text-cyan-100">
+                {dashboard.processingSettings.organizationInstructions || "Consistent, concise topics"}
+              </dd>
+            </div>
+          </dl>
+        )}
+        <div
+          aria-live="polite"
+          className="max-h-64 space-y-3 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60 p-3"
+        >
+          {agentMessages.length === 0 ? (
+            <p className="text-sm leading-relaxed text-slate-400">
+              Try: “Generate no more than 4 questions for each new video” or “Keep source clips under 90 seconds and answers around 120 words.”
+            </p>
+          ) : agentMessages.map((message, index) => (
+            <p
+              key={`${message.role}-${index}`}
+              className={`max-w-[95%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm leading-relaxed ${
+                message.role === "user"
+                  ? "ml-auto bg-cyan-900/50 text-cyan-50"
+                  : "border border-slate-800 bg-slate-900 text-slate-200"
+              }`}
+            >
+              {message.content}
+            </p>
+          ))}
+          {agentBusy && <p role="status" className="text-sm text-cyan-200">Updating your processing preferences…</p>}
+        </div>
+        <form onSubmit={(event) => void sendAgentMessage(event)} className="flex flex-col gap-2 sm:flex-row">
+          <label htmlFor="pastoral-agent-message" className="sr-only">Message the library processing agent</label>
+          <input
+            id="pastoral-agent-message"
+            type="text"
+            value={agentInput}
+            onChange={(event) => setAgentInput(event.target.value)}
+            maxLength={2000}
+            placeholder="Tell the agent how you want the library processed…"
+            className="min-h-12 min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={agentBusy || !agentInput.trim()}
+            className="min-h-12 rounded-xl bg-cyan-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
+          >
+            {agentBusy ? "Thinking…" : "Send"}
+          </button>
+        </form>
+      </section>
       <section className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-center">
         <div>
           <h2 className="text-lg font-semibold text-white">Process published sermons</h2>
