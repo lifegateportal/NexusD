@@ -9,7 +9,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { env } from "@/lib/env";
 import { libraryVideoHref } from "@/lib/library-video-url";
-import { readPastoralProcessingSettings } from "@/lib/pastoral-qa-store";
+import {
+  readPastoralProcessingSettings,
+  savePastoralProcessingSettings,
+} from "@/lib/pastoral-qa-store";
 import {
   answerSermonQuestion,
   categorizePastoralQuestions,
@@ -26,6 +29,7 @@ import {
   SermonPastoralDashboardSchema,
   SermonPastoralRecordSchema,
   SermonPastoralQuestionSchema,
+  PastoralProcessingSettingsSchema,
   PastoralTopicUpdateSchema,
   type SermonPastoralRecord,
 } from "@/lib/schemas/pastoral-qa";
@@ -41,6 +45,11 @@ const LEGACY_PRIVATE_KEY = "director/faqs/index.json";
 const LEGACY_PUBLIC_KEY = "published/faqs/index.json";
 const VideoIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
 const ActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("save-settings"),
+    settings: PastoralProcessingSettingsSchema,
+  }).strict(),
+  z.object({ action: z.literal("reset"), videoId: VideoIdSchema }).strict(),
   z.object({ action: z.literal("generate"), videoId: VideoIdSchema }).strict(),
   z.object({
     action: z.literal("answer"),
@@ -63,12 +72,12 @@ const ActionSchema = z.discriminatedUnion("action", [
   }).strict(),
   z.object({
     action: z.literal("suggest-topics"),
-    videoIds: z.array(VideoIdSchema).min(1).max(20)
+    videoIds: z.array(VideoIdSchema).min(1).max(500)
       .refine((videoIds) => new Set(videoIds).size === videoIds.length, "Select each sermon only once."),
   }).strict(),
   z.object({
     action: z.literal("apply-topics"),
-    assignments: z.array(PastoralTopicUpdateSchema).min(1).max(200)
+    assignments: z.array(PastoralTopicUpdateSchema).min(1).max(10000)
       .refine(
         (assignments) => new Set(assignments.map(({ videoId, questionId }) => `${videoId}:${questionId}`)).size === assignments.length,
         "A question can only have one topic assignment.",
@@ -173,6 +182,14 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+function splitIntoBatches<T>(items: T[], batchSize: number): T[][] {
+  const batches: T[][] = [];
+  for (let offset = 0; offset < items.length; offset += batchSize) {
+    batches.push(items.slice(offset, offset + batchSize));
+  }
+  return batches;
+}
+
 async function buildDashboard(selectedVideoId?: string) {
   const base = env.R2_PUBLIC_URL?.replace(/\/$/, "");
   if (!base) throw new Error("The published library is not configured.");
@@ -235,12 +252,12 @@ function validateEditedCitations(text: string, allowed: Set<string>, label: stri
   }
 }
 
-function mergePublishedAnswers(records: SermonPastoralRecord[]) {
+function mergePublishedAnswers(records: SermonPastoralRecord[], allowEmpty = false) {
   const publishedAt = new Date().toISOString();
   const answers = records.flatMap((record) => record.questions
     .filter((question) => question.answer?.trim() && question.synopsis?.trim())
     .map((question) => ({ record, question })));
-  if (!answers.length) {
+  if (!answers.length && !allowEmpty) {
     throw new Error("Answer at least one question from a published sermon before publishing the reader document.");
   }
 
@@ -346,6 +363,25 @@ function mergePublishedAnswers(records: SermonPastoralRecord[]) {
   });
 }
 
+async function buildPublishedPastoralCatalog(excludedVideoId?: string) {
+  const base = env.R2_PUBLIC_URL?.replace(/\/$/, "");
+  if (!base) throw new Error("The published library is not configured.");
+  const publishedResponse = await fetch(`${base}/published/videos/index.json`, { cache: "no-store" });
+  if (!publishedResponse.ok) {
+    throw new Error(`The published video catalog failed with HTTP ${publishedResponse.status}.`);
+  }
+  const publishedCatalog = LibraryVideoCatalogSchema.parse(await publishedResponse.json() as unknown);
+  const currentPublishedIds = new Set(publishedCatalog.videos
+    .filter((video) => isSermonClip(video))
+    .map((video) => video.videoId));
+  const videoIds = (await listProcessedVideoIds()).filter((videoId) =>
+    videoId !== excludedVideoId && currentPublishedIds.has(videoId),
+  );
+  const records = (await mapWithConcurrency(videoIds, 6, async (videoId) => readRecord(videoId)))
+    .filter((record): record is SermonPastoralRecord => record !== null);
+  return mergePublishedAnswers(records, Boolean(excludedVideoId));
+}
+
 export async function GET(request: NextRequest) {
   if (!directorAuthIsConfigured()) {
     return NextResponse.json({ error: "Configure Director authentication before processing sermons." }, { status: 503 });
@@ -383,6 +419,29 @@ export async function POST(request: NextRequest) {
 
   try {
     await removeLegacyFaqCatalogs();
+    if (action.action === "save-settings") {
+      return NextResponse.json({
+        settings: await savePastoralProcessingSettings(action.settings),
+      }, {
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    }
+
+    if (action.action === "reset") {
+      const record = await readRecord(action.videoId);
+      if (!record) {
+        return NextResponse.json({ error: "This sermon has no generated questions to reset." }, { status: 404 });
+      }
+      const catalog = await buildPublishedPastoralCatalog(action.videoId);
+      await writeJsonObject(PUBLIC_KEY, catalog, true);
+      await deleteObject(recordKey(action.videoId));
+      return NextResponse.json({
+        deletedQuestionCount: record.questions.length,
+        publishedAnswerCount: catalog.faqs.length,
+        updatedAt: catalog.updatedAt,
+      });
+    }
+
     if (action.action === "generate") {
       const video = await loadPublishedSermon(action.videoId);
       const existing = await readRecord(action.videoId);
@@ -506,33 +565,51 @@ export async function POST(request: NextRequest) {
       if (records.length !== action.videoIds.length) {
         throw new Error("One or more selected sermons have not been processed.");
       }
-      const questions = records.flatMap((record) => record.questions.map((question) => ({
-        ...question,
-        videoId: record.videoId,
-      })));
+      const questions = records.flatMap((record) => record.questions
+        .filter((question) => question.answer?.trim() && question.synopsis?.trim())
+        .map((question) => ({
+          ...question,
+          videoId: record.videoId,
+        })));
       if (!questions.length) {
-        throw new Error("The selected sermons do not contain any questions to organize.");
+        throw new Error("The selected sermons do not contain any answered questions to organize.");
       }
-      if (questions.length > 200) {
-        throw new Error("Select fewer processed sermons; the agent can organize up to 200 questions at a time.");
+      if (questions.length > 10000) {
+        throw new Error("The selected sermons contain more than 10,000 answered questions.");
       }
-      const suggestions = await categorizePastoralQuestions(
-        questions,
-        await readPastoralProcessingSettings(),
-      );
+      const questionIds = new Set(questions.map((question) => question.id));
+      if (questionIds.size !== questions.length) {
+        throw new Error("The selected sermons contain duplicate pastoral question IDs.");
+      }
+      const categoryCounts = new Map<string, number>();
+      for (const question of questions) {
+        categoryCounts.set(question.category, (categoryCounts.get(question.category) ?? 0) + 1);
+      }
+      const existingCategories = [...categoryCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 75)
+        .map(([category]) => category);
+      const settings = await readPastoralProcessingSettings();
+      const suggestions = (await mapWithConcurrency(
+        splitIntoBatches(questions, 200),
+        2,
+        (batch) => categorizePastoralQuestions(batch, settings, existingCategories),
+      )).flat();
       const categories = new Map(suggestions.map((suggestion) => [suggestion.questionId, suggestion.category]));
       return NextResponse.json({
-        assignments: records.flatMap((record) => record.questions.map((question) => {
-          const category = categories.get(question.id);
-          if (!category) throw new Error(`The agent did not provide a topic for "${question.question}".`);
-          return {
-            videoId: record.videoId,
-            questionId: question.id,
-            question: question.question,
-            previousCategory: question.category,
-            category,
-          };
-        })),
+        assignments: records.flatMap((record) => record.questions
+          .filter((question) => question.answer?.trim() && question.synopsis?.trim())
+          .map((question) => {
+            const category = categories.get(question.id);
+            if (!category) throw new Error(`The agent did not provide a topic for "${question.question}".`);
+            return {
+              videoId: record.videoId,
+              questionId: question.id,
+              question: question.question,
+              previousCategory: question.category,
+              category,
+            };
+          })),
       });
     }
 
@@ -577,20 +654,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const base = env.R2_PUBLIC_URL?.replace(/\/$/, "");
-    if (!base) throw new Error("The published library is not configured.");
-    const publishedResponse = await fetch(`${base}/published/videos/index.json`, { cache: "no-store" });
-    if (!publishedResponse.ok) {
-      throw new Error(`The published video catalog failed with HTTP ${publishedResponse.status}.`);
-    }
-    const publishedCatalog = LibraryVideoCatalogSchema.parse(await publishedResponse.json() as unknown);
-    const currentPublishedIds = new Set(publishedCatalog.videos
-      .filter((video) => isSermonClip(video))
-      .map((video) => video.videoId));
-    const videoIds = (await listProcessedVideoIds()).filter((videoId) => currentPublishedIds.has(videoId));
-    const records = (await mapWithConcurrency(videoIds, 6, async (videoId) => readRecord(videoId)))
-      .filter((record): record is SermonPastoralRecord => record !== null);
-    const catalog = mergePublishedAnswers(records);
+    const catalog = await buildPublishedPastoralCatalog();
     await writeJsonObject(PUBLIC_KEY, catalog, true);
     return NextResponse.json({ publishedCount: catalog.faqs.length, updatedAt: catalog.updatedAt });
   } catch (error) {

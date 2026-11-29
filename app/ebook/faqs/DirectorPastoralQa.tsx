@@ -9,6 +9,8 @@ import {
   PastoralTopicProposalSchema,
   SermonPastoralDashboardSchema,
   SermonPastoralRecordSchema,
+  PastoralProcessingSettingsSchema,
+  type PastoralProcessingSettings,
   type SermonPastoralQuestion,
 } from "@/lib/schemas/pastoral-qa";
 
@@ -16,6 +18,12 @@ type Dashboard = z.infer<typeof SermonPastoralDashboardSchema>;
 type RecordState = z.infer<typeof SermonPastoralRecordSchema>;
 type TopicProposal = z.infer<typeof PastoralTopicProposalSchema>;
 type AgentChatMessage = z.infer<typeof PastoralAgentChatMessageSchema>;
+type SettingsDraft = {
+  questionsPerVideo: string;
+  answerMaxWords: string;
+  sourceClipMaxSeconds: string;
+  organizationInstructions: string;
+};
 
 const ErrorSchema = z.object({ error: z.string() });
 const SermonFilterSchema = z.enum(["all", "unprocessed", "processed"]);
@@ -38,11 +46,27 @@ function formatTime(seconds: number): string {
   return `${minutes}:${String(remaining).padStart(2, "0")}`;
 }
 
+function settingsDraftFrom(settings: PastoralProcessingSettings): SettingsDraft {
+  return {
+    questionsPerVideo: String(settings.questionsPerVideo),
+    answerMaxWords: String(settings.answerMaxWords),
+    sourceClipMaxSeconds: String(settings.sourceClipMaxSeconds),
+    organizationInstructions: settings.organizationInstructions,
+  };
+}
+
 export default function DirectorPastoralQa() {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [selectedVideoId, setSelectedVideoId] = useState("");
   const [selectedTopicVideoIds, setSelectedTopicVideoIds] = useState<string[]>([]);
   const [topicProposal, setTopicProposal] = useState<TopicProposal | null>(null);
+  const [topicProposalPage, setTopicProposalPage] = useState(0);
+  const [settingsDraft, setSettingsDraft] = useState<SettingsDraft>({
+    questionsPerVideo: "",
+    answerMaxWords: "",
+    sourceClipMaxSeconds: "",
+    organizationInstructions: "",
+  });
   const [agentMessages, setAgentMessages] = useState<AgentChatMessage[]>([]);
   const [agentInput, setAgentInput] = useState("");
   const [agentBusy, setAgentBusy] = useState(false);
@@ -64,6 +88,9 @@ export default function DirectorPastoralQa() {
     const parsed = SermonPastoralDashboardSchema.safeParse(body);
     if (!parsed.success) throw new Error("Nexus Director returned an invalid sermon processing list.");
     setDashboard(parsed.data);
+    setSettingsDraft((current) => current.questionsPerVideo
+      ? current
+      : settingsDraftFrom(parsed.data.processingSettings));
     setSelectedVideoId((current) => videoId ?? current ?? parsed.data.sermons[0]?.videoId ?? "");
     const processedIds = new Set(parsed.data.sermons.filter((sermon) => sermon.processed).map((sermon) => sermon.videoId));
     setSelectedTopicVideoIds((current) => current.filter((id) => processedIds.has(id)));
@@ -125,7 +152,7 @@ export default function DirectorPastoralQa() {
       const response = await fetch("/api/ebook/pastoral-qa/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, history }),
+        body: JSON.stringify({ message, history, ...(selectedVideoId ? { videoId: selectedVideoId } : {}) }),
       });
       const body: unknown = await response.json();
       if (!response.ok) throw await responseError(response, body);
@@ -134,6 +161,7 @@ export default function DirectorPastoralQa() {
       setDashboard((current) => current
         ? { ...current, processingSettings: parsed.data.settings }
         : current);
+      setSettingsDraft(settingsDraftFrom(parsed.data.settings));
       const assistantMessage: AgentChatMessage = { role: "assistant", content: parsed.data.reply };
       setAgentMessages((current) => [
         ...current,
@@ -144,6 +172,37 @@ export default function DirectorPastoralQa() {
       setError(agentError instanceof Error ? agentError.message : "Could not contact the processing assistant.");
     } finally {
       setAgentBusy(false);
+    }
+  }
+
+  async function saveProcessingSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsedSettings = PastoralProcessingSettingsSchema.safeParse({
+      questionsPerVideo: Number(settingsDraft.questionsPerVideo),
+      answerMaxWords: Number(settingsDraft.answerMaxWords),
+      sourceClipMaxSeconds: Number(settingsDraft.sourceClipMaxSeconds),
+      organizationInstructions: settingsDraft.organizationInstructions,
+    });
+    if (!parsedSettings.success) {
+      setError(parsedSettings.error.issues[0]?.message ?? "Enter valid processing preferences.");
+      return;
+    }
+    setBusy("settings");
+    setError("");
+    setNotice("");
+    try {
+      const body = await postAction({ action: "save-settings", settings: parsedSettings.data });
+      const saved = z.object({ settings: PastoralProcessingSettingsSchema }).safeParse(body);
+      if (!saved.success) throw new Error("Saving the processing preferences returned an invalid response.");
+      setDashboard((current) => current
+        ? { ...current, processingSettings: saved.data.settings }
+        : current);
+      setSettingsDraft(settingsDraftFrom(saved.data.settings));
+      setNotice("Processing preferences saved. They will guide future generation and topic suggestions.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save processing preferences.");
+    } finally {
+      setBusy("");
     }
   }
 
@@ -183,6 +242,33 @@ export default function DirectorPastoralQa() {
     } finally {
       setBusy("");
       setProgress("");
+    }
+  }
+
+  async function resetSelectedVideo() {
+    if (!selectedVideoId) return;
+    const questionCount = record?.questions.length ?? 0;
+    const confirmed = window.confirm(
+      `Delete all ${questionCount} generated questions and answers for "${selectedSermon?.title ?? "this sermon"}" and remove its answers from the published reader page? This cannot be undone.`,
+    );
+    if (!confirmed) return;
+    setBusy("reset");
+    setError("");
+    setNotice("");
+    try {
+      const body = z.object({
+        deletedQuestionCount: z.number().int().min(0),
+        publishedAnswerCount: z.number().int().min(0),
+        updatedAt: z.string().datetime(),
+      }).parse(await postAction({ action: "reset", videoId: selectedVideoId }));
+      await loadDashboard(selectedVideoId);
+      setNotice(
+        `Deleted ${body.deletedQuestionCount} generated question${body.deletedQuestionCount === 1 ? "" : "s"} and rebuilt the public document with ${body.publishedAnswerCount} remaining answers. Generate questions to start this sermon over.`,
+      );
+    } catch (resetError) {
+      setError(resetError instanceof Error ? resetError.message : "Could not reset this processed sermon.");
+    } finally {
+      setBusy("");
     }
   }
 
@@ -292,12 +378,9 @@ export default function DirectorPastoralQa() {
   }
 
   function toggleTopicVideo(videoId: string, selected: boolean) {
-    if (selected && !selectedTopicVideoIds.includes(videoId) && selectedTopicVideoIds.length >= 20) {
-      setError("Select no more than 20 processed sermons at a time.");
-      return;
-    }
     setError("");
     setTopicProposal(null);
+    setTopicProposalPage(0);
     setSelectedTopicVideoIds((current) => selected
       ? [...new Set([...current, videoId])]
       : current.filter((id) => id !== videoId));
@@ -308,12 +391,9 @@ export default function DirectorPastoralQa() {
     const nextSelection = selected
       ? [...new Set([...selectedTopicVideoIds, ...visibleIds])]
       : selectedTopicVideoIds.filter((id) => !visibleIds.has(id));
-    if (nextSelection.length > 20) {
-      setError("Select no more than 20 processed sermons at a time. Use the sermon search to choose a smaller batch.");
-      return;
-    }
     setError("");
     setTopicProposal(null);
+    setTopicProposalPage(0);
     setSelectedTopicVideoIds(nextSelection);
   }
 
@@ -332,6 +412,7 @@ export default function DirectorPastoralQa() {
       const parsed = PastoralTopicProposalSchema.safeParse(body);
       if (!parsed.success) throw new Error("Topic suggestions returned an invalid format.");
       setTopicProposal(parsed.data);
+      setTopicProposalPage(0);
       const changedCount = parsed.data.assignments.filter((item) => item.category !== item.previousCategory).length;
       setNotice(changedCount
         ? `The agent suggested topic changes for ${changedCount} question${changedCount === 1 ? "" : "s"}. Review them before applying.`
@@ -359,6 +440,7 @@ export default function DirectorPastoralQa() {
       const result = ApplyTopicsResponseSchema.safeParse(body);
       if (!result.success) throw new Error("Saving the topic changes returned an invalid response.");
       setTopicProposal(null);
+      setTopicProposalPage(0);
       setSelectedTopicVideoIds([]);
       const selectedRecordCategories = new Map(changedAssignments
         .filter((item) => item.videoId === selectedVideoId)
@@ -398,6 +480,31 @@ export default function DirectorPastoralQa() {
   const selectedQuestions = record?.questions.filter((question) => question.selected) ?? [];
   const answeredCount = record?.questions.filter((question) => question.answer).length ?? 0;
   const processedCount = dashboard?.sermons.filter((sermon) => sermon.processed).length ?? 0;
+  const proposalPageSize = 100;
+  const proposalPageCount = topicProposal
+    ? Math.max(1, Math.ceil(topicProposal.assignments.length / proposalPageSize))
+    : 0;
+  const displayedTopicAssignments = topicProposal?.assignments.slice(
+    topicProposalPage * proposalPageSize,
+    (topicProposalPage + 1) * proposalPageSize,
+  ) ?? [];
+  const topicGroupCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const assignment of topicProposal?.assignments ?? []) {
+      counts.set(assignment.category, (counts.get(assignment.category) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [topicProposal]);
+  const updateProposalCategory = (videoId: string, questionId: string, category: string) => {
+    setTopicProposal((current) => current ? ({
+      ...current,
+      assignments: current.assignments.map((item) =>
+        item.videoId === videoId && item.questionId === questionId
+          ? { ...item, category }
+          : item,
+      ),
+    }) : current);
+  };
 
   return (
     <div className="space-y-5">
@@ -406,38 +513,80 @@ export default function DirectorPastoralQa() {
           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-300">Library processing agent</p>
           <h2 className="mt-1 text-lg font-semibold text-white">Set your processing preferences by chatting</h2>
           <p className="mt-1 text-sm leading-relaxed text-slate-400">
-            Ask for fewer or more questions per new sermon, shorter or longer answer clips, a preferred answer length, or a topic organization style. Clear changes are saved to the server automatically. Existing answers are not rewritten; regenerate or use the topic organizer and publish when you want updates.
+            The agent can inspect the selected sermon transcript and its processed questions and answers, and can recommend how to group answers across the library. You can also edit every preference directly below. Saved preferences guide future generation; existing answers change only when you organize or regenerate them.
           </p>
         </div>
-        {dashboard?.processingSettings && (
-          <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-              <dt className="text-slate-500">Questions / sermon</dt>
-              <dd className="mt-1 font-semibold text-cyan-100">{dashboard.processingSettings.questionsPerVideo}</dd>
-            </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-              <dt className="text-slate-500">Answer limit</dt>
-              <dd className="mt-1 font-semibold text-cyan-100">{dashboard.processingSettings.answerMaxWords} words</dd>
-            </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-              <dt className="text-slate-500">Source clip limit</dt>
-              <dd className="mt-1 font-semibold text-cyan-100">{dashboard.processingSettings.sourceClipMaxSeconds} sec</dd>
-            </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-              <dt className="text-slate-500">Organization guide</dt>
-              <dd className="mt-1 line-clamp-2 font-semibold text-cyan-100">
-                {dashboard.processingSettings.organizationInstructions || "Consistent, concise topics"}
-              </dd>
-            </div>
-          </dl>
-        )}
+        <form onSubmit={(event) => void saveProcessingSettings(event)} className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="text-xs font-semibold text-slate-400">
+            Questions per sermon (1–20)
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={20}
+              step={1}
+              required
+              value={settingsDraft.questionsPerVideo}
+              onChange={(event) => setSettingsDraft((current) => ({ ...current, questionsPerVideo: event.target.value }))}
+              className="mt-1 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+            />
+          </label>
+          <label className="text-xs font-semibold text-slate-400">
+            Answer word limit (50–1200)
+            <input
+              type="number"
+              inputMode="numeric"
+              min={50}
+              max={1200}
+              step={1}
+              required
+              value={settingsDraft.answerMaxWords}
+              onChange={(event) => setSettingsDraft((current) => ({ ...current, answerMaxWords: event.target.value }))}
+              className="mt-1 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+            />
+          </label>
+          <label className="text-xs font-semibold text-slate-400">
+            Source clip limit (60–600 sec)
+            <input
+              type="number"
+              inputMode="numeric"
+              min={60}
+              max={600}
+              step={1}
+              required
+              value={settingsDraft.sourceClipMaxSeconds}
+              onChange={(event) => setSettingsDraft((current) => ({ ...current, sourceClipMaxSeconds: event.target.value }))}
+              className="mt-1 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+            />
+          </label>
+          <label className="text-xs font-semibold text-slate-400 lg:row-span-2">
+            Organization instructions
+            <textarea
+              value={settingsDraft.organizationInstructions}
+              maxLength={1200}
+              rows={4}
+              onChange={(event) => setSettingsDraft((current) => ({ ...current, organizationInstructions: event.target.value }))}
+              className="mt-1 min-h-28 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-base leading-relaxed text-white"
+              placeholder="For example: Group by practical life situation and use short, consistent labels."
+            />
+          </label>
+          <div className="flex items-end">
+            <button
+              type="submit"
+              disabled={busy !== ""}
+              className="min-h-12 w-full rounded-xl border border-cyan-700 px-4 text-sm font-bold text-cyan-100 disabled:opacity-50"
+            >
+              {busy === "settings" ? "Saving preferences…" : "Save preferences"}
+            </button>
+          </div>
+        </form>
         <div
           aria-live="polite"
           className="max-h-64 space-y-3 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60 p-3"
         >
           {agentMessages.length === 0 ? (
             <p className="text-sm leading-relaxed text-slate-400">
-              Try: “Generate no more than 4 questions for each new video” or “Keep source clips under 90 seconds and answers around 120 words.”
+              Try: “What does this sermon teach about forgiveness?”, “What questions and answers have been processed for this sermon?”, or “Recommend groups for the library’s answered questions.”
             </p>
           ) : agentMessages.map((message, index) => (
             <p
@@ -451,7 +600,7 @@ export default function DirectorPastoralQa() {
               {message.content}
             </p>
           ))}
-          {agentBusy && <p role="status" className="text-sm text-cyan-200">Updating your processing preferences…</p>}
+          {agentBusy && <p role="status" className="text-sm text-cyan-200">Reading the library and responding…</p>}
         </div>
         <form onSubmit={(event) => void sendAgentMessage(event)} className="flex flex-col gap-2 sm:flex-row">
           <label htmlFor="pastoral-agent-message" className="sr-only">Message the library processing agent</label>
@@ -552,7 +701,7 @@ export default function DirectorPastoralQa() {
         </summary>
         <div className="space-y-4 border-t border-slate-800 p-4 sm:p-5">
           <p className="text-sm leading-relaxed text-slate-400">
-            Select up to 20 processed sermons and let the agent suggest consistent topics for related questions (up to 200 questions per run). It only changes category labels; review its suggestions before saving. Publish the combined answers afterward to update the public page.
+            Select all visible processed sermons or a smaller set. The organizer reviews every answered question across those sermons (up to 10,000), proposes reusable group labels in batches, and leaves answers unchanged. Review or rename the groups before applying, then publish the combined answers.
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -561,7 +710,7 @@ export default function DirectorPastoralQa() {
               disabled={visibleProcessedSermons.length === 0 || busy !== ""}
               className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
             >
-              Select visible processed
+              Select all visible processed
             </button>
             <button
               type="button"
@@ -608,20 +757,53 @@ export default function DirectorPastoralQa() {
           {topicProposal && (
             <section className="space-y-3 rounded-xl border border-cyan-900/70 bg-slate-950/70 p-3 sm:p-4">
               <div>
-                <h3 className="font-semibold text-white">Review suggested topics</h3>
+                <h3 className="font-semibold text-white">Review answer groups</h3>
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  {topicProposal.assignments.filter((item) => item.category !== item.previousCategory).length} changes suggested across {topicProposal.assignments.length} questions. Answers and sources will not be changed.
+                  {topicProposal.assignments.filter((item) => item.category !== item.previousCategory).length} group changes suggested across {topicProposal.assignments.length} answered questions. Edit a group label to merge answers into that group; answers and sources will not be changed.
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-cyan-100">
+                  {topicGroupCounts.length} suggested groups: {topicGroupCounts.slice(0, 12).map(([category, count]) => `${category} (${count})`).join(" · ")}
+                  {topicGroupCounts.length > 12 ? ` · and ${topicGroupCounts.length - 12} more` : ""}
                 </p>
               </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-400">
+                  Showing {topicProposalPage * proposalPageSize + 1}–{Math.min((topicProposalPage + 1) * proposalPageSize, topicProposal.assignments.length)} of {topicProposal.assignments.length}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTopicProposalPage((page) => Math.max(0, page - 1))}
+                    disabled={topicProposalPage === 0 || busy !== ""}
+                    className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTopicProposalPage((page) => Math.min(proposalPageCount - 1, page + 1))}
+                    disabled={topicProposalPage >= proposalPageCount - 1 || busy !== ""}
+                    className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
               <ul className="grid max-h-96 grid-cols-1 gap-2 overflow-y-auto lg:grid-cols-2">
-                {topicProposal.assignments.map((item) => (
+                {displayedTopicAssignments.map((item) => (
                   <li key={`${item.videoId}-${item.questionId}`} className="rounded-lg border border-slate-800 p-3">
                     <p className="text-sm leading-relaxed text-slate-200">{item.question}</p>
-                    <p className="mt-2 text-xs text-slate-400">
-                      {item.previousCategory === item.category
-                        ? <>Keep <span className="font-semibold text-cyan-200">{item.category}</span></>
-                        : <><span className="line-through">{item.previousCategory}</span> <span aria-hidden="true">→</span> <span className="font-semibold text-cyan-200">{item.category}</span></>}
-                    </p>
+                    <label className="mt-2 block text-xs font-semibold text-slate-400">
+                      Group
+                      <input
+                        type="text"
+                        value={item.category}
+                        maxLength={80}
+                        onChange={(event) => updateProposalCategory(item.videoId, item.questionId, event.target.value)}
+                        className="mt-1 min-h-12 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-base text-cyan-100"
+                      />
+                    </label>
+                    <p className="mt-1 text-xs text-slate-500">Current group: {item.previousCategory}</p>
                   </li>
                 ))}
               </ul>
@@ -629,10 +811,12 @@ export default function DirectorPastoralQa() {
                 <button
                   type="button"
                   onClick={() => void applyTopicSuggestions()}
-                  disabled={busy !== "" || topicProposal.assignments.every((item) => item.category === item.previousCategory)}
+                  disabled={busy !== ""
+                    || topicProposal.assignments.every((item) => item.category === item.previousCategory)
+                    || topicProposal.assignments.some((item) => !item.category.trim())}
                   className="min-h-12 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
                 >
-                  {busy === "apply-topics" ? "Saving topics…" : "Apply suggested topics"}
+                  {busy === "apply-topics" ? "Saving groups…" : "Apply groups"}
                 </button>
                 <button
                   type="button"
@@ -700,6 +884,14 @@ export default function DirectorPastoralQa() {
                 : selectedSermon.processed
                   ? "Refresh questions & source clips"
                   : "Generate possible questions"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void resetSelectedVideo()}
+              disabled={busy !== "" || !selectedSermon.processed}
+              className="min-h-12 rounded-xl border border-rose-800 px-4 text-sm font-semibold text-rose-200 disabled:opacity-50"
+            >
+              {busy === "reset" ? "Resetting sermon…" : "Delete questions & reset"}
             </button>
             <label className="flex min-h-12 items-center gap-2 px-2 text-sm text-slate-300">
               <input

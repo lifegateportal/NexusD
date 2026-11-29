@@ -28,6 +28,7 @@ export const PastoralAgentChatMessageSchema = z.object({
 export const PastoralAgentChatRequestSchema = z.object({
   message: z.string().trim().min(1).max(2000),
   history: z.array(PastoralAgentChatMessageSchema).max(12).default([]),
+  videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/).optional(),
 }).strict();
 
 export const PastoralAgentChatResponseSchema = z.object({
@@ -77,7 +78,7 @@ export const PastoralTopicProposalSchema = z.object({
     question: z.string().trim().min(4).max(300),
     previousCategory: z.string().trim().min(1).max(80),
     category: z.string().trim().min(1).max(80),
-  }).strict()).max(200),
+  }).strict()).max(10000),
 }).strict();
 
 export const PublishedPastoralAnswerCatalogSchema = LibraryFaqCatalogSchema;
