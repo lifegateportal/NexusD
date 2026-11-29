@@ -32,7 +32,7 @@ export default async function LibraryNav({
   const accent = branding ? ACCENT_ICON[branding.accentColor] : "text-amber-400";
   const asideTheme = light ? "border-slate-200 bg-white" : "border-slate-800/70 bg-slate-950";
   const navText = light ? "text-slate-600 hover:bg-slate-100 hover:text-slate-950" : "text-slate-400 hover:bg-slate-900 hover:text-white";
-  const mobileTheme = light ? "border-slate-200 bg-white/95" : "border-slate-800/80 bg-slate-950/95";
+  const mobileTheme = light ? "border-slate-200 bg-white" : "border-slate-800/80 bg-slate-950";
   const visibleLinks = links.filter((link) => (
     link.href !== "/library/ask" || branding.askLibraryEnabled
   ));
@@ -63,7 +63,7 @@ export default async function LibraryNav({
 
       <nav
         aria-label="Pastor Josh Digital Library navigation"
-        className={`fixed inset-x-0 bottom-0 z-30 flex min-h-16 items-stretch justify-start overflow-x-auto border-t px-2 pb-[max(env(safe-area-inset-bottom),_0.25rem)] backdrop-blur-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:hidden ${mobileTheme}`}
+        className={`fixed inset-x-0 bottom-0 z-30 flex min-h-16 items-stretch justify-start overflow-x-auto border-t px-2 pb-[max(env(safe-area-inset-bottom),_0.25rem)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:hidden ${mobileTheme}`}
       >
         {visibleLinks.map((link) => (
           <Link

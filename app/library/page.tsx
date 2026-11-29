@@ -116,7 +116,7 @@ export default async function LibraryWelcomePage() {
   return (
     <main data-pjdl-mode={branding.colorMode} style={{ colorScheme: branding.colorMode }} className={`min-h-dvh pb-20 lg:pl-64 lg:pb-0 ${light ? "bg-slate-50 text-slate-900" : "bg-slate-950 text-slate-100"}`}>
       <LibraryNav branding={branding} />
-      <header className={`sticky top-0 z-10 border-b px-5 py-4 backdrop-blur-xl ${light ? "border-slate-200 bg-white/90" : "border-slate-800/60 bg-slate-950/90"}`}>
+      <header className={`sticky top-0 z-10 border-b px-5 py-4 ${light ? "border-slate-200 bg-white" : "border-slate-800/60 bg-slate-950"}`}>
         <div className="mx-auto max-w-6xl">
           <p className={`text-[10px] font-semibold uppercase tracking-[0.22em] ${ACCENT_TEXT[branding.accentColor]}`}>{branding.shortName}</p>
           <h1 className={`text-xl font-bold tracking-tight ${light ? "text-slate-950" : "text-slate-100"}`}>Welcome</h1>
