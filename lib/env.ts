@@ -7,6 +7,7 @@ const EnvironmentSchema = z.object({
   ANTHROPIC_API_KEY: z.string().min(1, "Missing Anthropic API key").optional(),
   DEEPGRAM_API_KEY: z.string().optional(),
   YOUTUBE_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
+  SUPADATA_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
   PEXELS_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
   JAMENDO_CLIENT_ID: z.string().optional().transform((value) => value?.trim() || undefined),
   JAMENDO_COMMERCIAL_USE_APPROVED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),

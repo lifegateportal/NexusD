@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { z } from "zod";
 import LibraryYouTubePlayer from "@/app/components/LibraryYouTubePlayer";
-import { DirectorVideoCatalogSchema } from "@/lib/schemas/library-video";
+import { DirectorVideoCatalogSchema, LibraryVideoSegmentSchema } from "@/lib/schemas/library-video";
+import { YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
 
 const ErrorSchema = z.object({ error: z.string() });
 type Catalog = z.infer<typeof DirectorVideoCatalogSchema>;
@@ -16,6 +17,38 @@ async function responseError(response: Response, body: unknown): Promise<Error> 
   return new Error(parsed.success ? parsed.data.error : `Request failed (HTTP ${response.status}).`);
 }
 
+async function requestYoutubeTranscript(url: string) {
+  const response = await fetch("/api/fetch-youtube-transcript", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+  const body: unknown = await response.json();
+  if (!response.ok) throw await responseError(response, body);
+  const parsed = YoutubeTranscriptResponseSchema.safeParse(body);
+  if (!parsed.success) throw new Error("Supadata returned an invalid timestamped caption response.");
+  return parsed.data.segments;
+}
+
+function formatCaptionTimestamp(seconds: number): string {
+  const totalMilliseconds = Math.round(seconds * 1000);
+  const totalSeconds = Math.floor(totalMilliseconds / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const remainingSeconds = totalSeconds % 60;
+  const timestamp = hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`
+    : `${minutes}:${String(remainingSeconds).padStart(2, "0")}`;
+  const milliseconds = totalMilliseconds % 1000;
+  return milliseconds > 0 ? `${timestamp},${String(milliseconds).padStart(3, "0")}` : timestamp;
+}
+
+function formatCaptionDraft(segments: Array<z.infer<typeof LibraryVideoSegmentSchema>>): string {
+  return segments
+    .map((segment) => `${formatCaptionTimestamp(segment.startSeconds)} ${segment.text.replace(/\s+/g, " ").trim()}`)
+    .join("\n");
+}
+
 export default function DirectorVideos() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loading, setLoading] = useState(true);
@@ -25,6 +58,7 @@ export default function DirectorVideos() {
   const [videoUrl, setVideoUrl] = useState("");
   const [videoTitle, setVideoTitle] = useState("");
   const [newTranscript, setNewTranscript] = useState("");
+  const [fetchingTranscriptFor, setFetchingTranscriptFor] = useState<string | null>(null);
   const [newPlaylists, setNewPlaylists] = useState("");
   const [newSermonStart, setNewSermonStart] = useState("");
   const [newSermonEnd, setNewSermonEnd] = useState("");
@@ -37,6 +71,24 @@ export default function DirectorVideos() {
   const [sermonEndDrafts, setSermonEndDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  async function fetchTranscriptIntoDraft(target: string, url: string) {
+    if (!url.trim() || busyVideoId !== null || discovering || fetchingTranscriptFor !== null) return;
+    setFetchingTranscriptFor(target);
+    setError("");
+    setNotice("");
+    try {
+      const segments = await requestYoutubeTranscript(url.trim());
+      const transcript = formatCaptionDraft(segments);
+      if (target === "new-video") setNewTranscript(transcript);
+      else setTranscriptDrafts((current) => ({ ...current, [target]: transcript }));
+      setNotice(`Loaded ${segments.length.toLocaleString()} timestamped captions from Supadata. Review them before saving.`);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not fetch YouTube captions.");
+    } finally {
+      setFetchingTranscriptFor(null);
+    }
+  }
 
   const loadCatalog = useCallback(async () => {
     const response = await fetch("/api/ebook/videos", { cache: "no-store" });
@@ -211,7 +263,7 @@ export default function DirectorVideos() {
           <button
             type="button"
             onClick={() => discoverVideos()}
-            disabled={discovering || busyVideoId !== null}
+            disabled={discovering || busyVideoId !== null || fetchingTranscriptFor !== null}
             className="min-h-12 shrink-0 rounded-xl bg-cyan-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
           >
             {discovering ? "Fetching videos…" : "Restart from newest"}
@@ -220,7 +272,7 @@ export default function DirectorVideos() {
             <button
               type="button"
               onClick={() => discoverVideos(nextPageToken)}
-              disabled={discovering || busyVideoId !== null}
+              disabled={discovering || busyVideoId !== null || fetchingTranscriptFor !== null}
               className="min-h-12 shrink-0 rounded-xl border border-slate-700 px-5 text-sm font-semibold text-slate-200 disabled:opacity-50"
             >
               Fetch next 50
@@ -232,7 +284,7 @@ export default function DirectorVideos() {
       <form onSubmit={addVideo} className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-6">
         <div>
           <h2 className="text-lg font-semibold text-white">Add one video</h2>
-          <p className="mt-1 text-sm text-slate-400">Add an individual YouTube URL and optionally paste its timestamped transcript now or later.</p>
+          <p className="mt-1 text-sm text-slate-400">Add an individual YouTube URL, paste a transcript, or fetch existing timestamped captions through Supadata. Videos without captions cannot be transcribed in this flow.</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block text-sm font-medium text-slate-300">
@@ -242,6 +294,7 @@ export default function DirectorVideos() {
               required
               value={videoUrl}
               onChange={(event) => setVideoUrl(event.target.value)}
+              disabled={fetchingTranscriptFor === "new-video"}
               placeholder="https://youtu.be/…"
               className="mt-2 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-base text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
             />
@@ -290,19 +343,29 @@ export default function DirectorVideos() {
             />
           </label>
         </div>
-        <label className="block text-sm font-medium text-slate-300">
-          Timestamped transcript (optional)
-          <textarea
-            value={newTranscript}
-            onChange={(event) => setNewTranscript(event.target.value)}
-            placeholder={"Paste transcript lines, for example:\n0:00 Welcome to the message\n1:24 Today we are learning…\n\nSRT/VTT timestamp cues are also supported."}
-            rows={5}
-            className="mt-2 min-h-32 w-full rounded-xl border border-slate-700 bg-slate-950 p-4 text-base leading-relaxed text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
-          />
-        </label>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <label className="block flex-1 text-sm font-medium text-slate-300">
+            Timestamped transcript (optional)
+            <textarea
+              value={newTranscript}
+              onChange={(event) => setNewTranscript(event.target.value)}
+              placeholder={"Paste transcript lines, for example:\n0:00 Welcome to the message\n1:24 Today we are learning…\n\nSRT/VTT timestamp cues are also supported."}
+              rows={5}
+              className="mt-2 min-h-32 w-full rounded-xl border border-slate-700 bg-slate-950 p-4 text-base leading-relaxed text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => void fetchTranscriptIntoDraft("new-video", videoUrl)}
+            disabled={!videoUrl.trim() || discovering || busyVideoId !== null || fetchingTranscriptFor !== null}
+            className="min-h-12 rounded-xl border border-cyan-800 px-4 text-sm font-semibold text-cyan-200 disabled:opacity-50"
+          >
+            {fetchingTranscriptFor === "new-video" ? "Fetching captions…" : "Fetch existing captions"}
+          </button>
+        </div>
         <button
           type="submit"
-          disabled={busyVideoId !== null || discovering || !videoUrl.trim()}
+          disabled={busyVideoId !== null || discovering || fetchingTranscriptFor !== null || !videoUrl.trim()}
           className="min-h-12 rounded-xl bg-cyan-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
         >
           {busyVideoId === "new-video" ? "Adding video…" : "Add to private queue"}
@@ -575,8 +638,16 @@ export default function DirectorVideos() {
                         </label>
                         <button
                           type="button"
+                          onClick={() => void fetchTranscriptIntoDraft(video.videoId, video.youtubeUrl)}
+                          disabled={discovering || busyVideoId !== null || fetchingTranscriptFor !== null}
+                          className="mt-3 min-h-12 rounded-xl border border-cyan-800 px-4 text-sm font-semibold text-cyan-200 disabled:opacity-50"
+                        >
+                          {fetchingTranscriptFor === video.videoId ? "Fetching captions…" : "Fetch existing captions"}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => runAction("save-transcript", video, transcriptDrafts[video.videoId] ?? "")}
-                          disabled={discovering || busyVideoId !== null || !(transcriptDrafts[video.videoId] ?? "").trim()}
+                          disabled={discovering || busyVideoId !== null || fetchingTranscriptFor !== null || !(transcriptDrafts[video.videoId] ?? "").trim()}
                           className="mt-3 min-h-12 rounded-xl border border-cyan-800 px-4 text-sm font-semibold text-cyan-200 disabled:opacity-50"
                         >
                           {busy ? "Saving transcript…" : "Save transcript"}

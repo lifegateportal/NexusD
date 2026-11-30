@@ -1,234 +1,204 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { env } from "@/lib/env";
+import { LibraryVideoSegmentSchema } from "@/lib/schemas/library-video";
+import { YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
+import { getYoutubeVideoIdFromUrl } from "@/lib/youtube-channel";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const RequestSchema = z.object({
-  url: z.string().min(1),
-});
+const RequestSchema = z.object({ url: z.string().trim().min(1).max(2000) }).strict();
+const VideoIdSchema = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
+const SupadataChunkSchema = z.object({
+  text: z.string().trim().min(1).max(2000),
+  offset: z.number().finite().min(0),
+  duration: z.number().finite().positive(),
+  lang: z.string().optional(),
+}).strict();
+const SupadataResponseSchema = z.object({
+  jobId: z.string().min(1).optional(),
+  status: z.enum(["queued", "active", "completed", "failed"]).optional(),
+  content: z.union([z.array(SupadataChunkSchema).max(25_000), z.string()]).optional(),
+  error: z.unknown().optional(),
+  message: z.string().optional(),
+  details: z.string().optional(),
+  lang: z.string().optional(),
+  availableLangs: z.array(z.string()).optional(),
+}).strict();
+const SupadataErrorSchema = z.object({
+  error: z.string().optional(),
+  message: z.string().optional(),
+  details: z.string().optional(),
+}).passthrough();
 
-function extractVideoId(input: string): string | null {
-  const patterns = [
-    // Standard watch URLs, shared youtu.be links, embeds, shorts
-    /(?:youtube\.com\/watch\?(?:[^#]*&)?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/,
-    // Bare 11-char ID
-    /^([a-zA-Z0-9_-]{11})$/,
-  ];
-  // Strip iOS/Android ?si= and &si= share-tracking params before matching
-  const clean = input.trim().replace(/[?&]si=[^&]*/g, "");
-  for (const p of patterns) {
-    const m = clean.match(p);
-    if (m?.[1]) return m[1];
+const SUPADATA_ORIGIN = "https://api.supadata.ai";
+const REQUEST_TIMEOUT_MS = 8_000;
+const JOB_TIMEOUT_MS = 40_000;
+const MAX_TRANSCRIPT_CHARACTERS = 1_000_000;
+
+type SupadataResponse = z.infer<typeof SupadataResponseSchema>;
+
+class TranscriptProviderError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "TranscriptProviderError";
   }
-  return null;
 }
 
-const WEB_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-  "Accept-Language": "en-US,en;q=0.9",
-  "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-};
-const ANDROID_UA = "com.google.android.youtube/19.09.37 (Linux; U; Android 13; en_US) gzip";
-const IOS_UA = "com.google.ios.youtube/19.09.3 (iPhone16,2; U; CPU iOS 17_4 like Mac OS X)";
-const CAPTION_TIMEOUT_MS = 8_000;
-
-type CaptionSegment = { startSeconds: number; endSeconds: number; text: string };
-
-function decodeCaptionText(value: string): string {
-  return value
-    .replace(/&#39;|&#x27;/gi, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => String.fromCodePoint(parseInt(code, 16)))
-    .replace(/\n/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+function getVideoId(input: string): string | null {
+  if (VideoIdSchema.safeParse(input).success) return input;
+  return getYoutubeVideoIdFromUrl(input);
 }
 
-function parseXml(xml: string): CaptionSegment[] {
-  return [...xml.matchAll(/<text\b([^>]*)>([\s\S]*?)<\/text>/g)]
-    .map((match) => {
-      const start = Number(match[1]?.match(/\bstart="([\d.]+)"/)?.[1] ?? 0);
-      const duration = Number(match[1]?.match(/\bdur="([\d.]+)"/)?.[1] ?? 0);
-      return {
-        startSeconds: start,
-        endSeconds: start + duration,
-        text: decodeCaptionText(match[2] ?? ""),
-      };
-    })
-    .filter((segment) => segment.text);
-}
-
-function parseJson3(data: unknown): CaptionSegment[] {
-  type Seg = { utf8?: string };
-  type Event = { tStartMs?: number; dDurationMs?: number; segs?: Seg[] };
-  const events: Event[] = (data as { events?: Event[] })?.events ?? [];
-  return events
-    .filter((e) => e.segs)
-    .map((event) => {
-      const startSeconds = (event.tStartMs ?? 0) / 1000;
-      return {
-        startSeconds,
-        endSeconds: startSeconds + (event.dDurationMs ?? 0) / 1000,
-        text: decodeCaptionText((event.segs ?? []).map((segment) => segment.utf8 ?? "").join("")),
-      };
-    })
-    .filter((segment) => segment.text);
-}
-
-type CaptionTrack = { baseUrl: string; languageCode: string; kind?: string };
-
-/** Fetch a parsed transcript from a caption baseUrl (supports json3 + xml). */
-async function fetchCaptionUrl(baseUrl: string): Promise<CaptionSegment[]> {
-  const json3Url = new URL(baseUrl);
-  json3Url.searchParams.set("fmt", "json3");
-  const json3Res = await fetch(json3Url, {
-    headers: WEB_HEADERS,
-    signal: AbortSignal.timeout(CAPTION_TIMEOUT_MS),
-  });
-  if (json3Res.ok) {
-    const text = json3Res.status !== 204 ? await json3Res.text() : "";
-    if (text && text.length > 10) {
-      const parsed = parseJson3(JSON.parse(text) as unknown);
-      if (parsed.length > 0) return parsed;
-    }
+function describeSupadataError(status: number, body: unknown): TranscriptProviderError {
+  const parsed = SupadataErrorSchema.safeParse(body);
+  const code = parsed.success ? parsed.data.error : undefined;
+  if (status === 401) {
+    return new TranscriptProviderError("Supadata rejected its API key. Check SUPADATA_API_KEY.", 502);
   }
-  const xmlRes = await fetch(baseUrl, {
-    headers: WEB_HEADERS,
-    signal: AbortSignal.timeout(CAPTION_TIMEOUT_MS),
-  });
-  if (!xmlRes.ok) throw new Error(`Caption download failed: HTTP ${xmlRes.status}`);
-  const xml = await xmlRes.text();
-  const parsed = parseXml(xml);
-  if (parsed.length === 0) throw new Error("Transcript parsed but was empty.");
-  return parsed;
-}
-
-/** Pick best English track from a list, preferring ASR auto-captions. */
-function pickTrack(tracks: CaptionTrack[]): CaptionTrack | undefined {
-  return (
-    tracks.find((t) => t.languageCode.startsWith("en")) ??
-    tracks.find((t) => t.kind !== "asr") ??
-    tracks[0]
+  if (status === 429 || code === "limit-exceeded") {
+    return new TranscriptProviderError("Supadata's request limit or free-tier quota was reached.", 429);
+  }
+  if (status === 404 || code === "transcript-unavailable") {
+    return new TranscriptProviderError(
+      "No native captions were available for this video. This flow does not generate a transcript.",
+      422,
+    );
+  }
+  const detail = parsed.success ? parsed.data.message ?? parsed.data.details : undefined;
+  return new TranscriptProviderError(
+    detail ? `Supadata could not fetch captions: ${detail}` : `Supadata could not fetch captions (HTTP ${status}).`,
+    502,
   );
 }
 
-async function fetchTranscript(videoId: string): Promise<CaptionSegment[]> {
-  const failures: string[] = [];
-  for (const clientConfig of [
-    {
-      clientId: "3",
-      userAgent: ANDROID_UA,
-      version: "19.09.37",
-      client: { clientName: "ANDROID", clientVersion: "19.09.37", androidSdkVersion: 33 },
-    },
-    {
-      clientId: "5",
-      userAgent: IOS_UA,
-      version: "19.09.3",
-      client: { clientName: "IOS", clientVersion: "19.09.3", deviceModel: "iPhone16,2" },
-    },
-    {
-      clientId: "56",
-      userAgent: WEB_HEADERS["User-Agent"],
-      version: "1.20231121.01.00",
-      client: { clientName: "WEB_EMBEDDED_PLAYER", clientVersion: "1.20231121.01.00" },
-    },
-  ]) {
-    try {
-      const res = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": clientConfig.userAgent,
-          "Accept-Language": "en-US,en;q=0.9",
-          "X-YouTube-Client-Name": clientConfig.clientId,
-          "X-YouTube-Client-Version": clientConfig.version,
-        },
-        body: JSON.stringify({
-          videoId,
-          context: {
-            client: { hl: "en", gl: "US", ...clientConfig.client },
-          },
-        }),
-        signal: AbortSignal.timeout(CAPTION_TIMEOUT_MS),
-      });
-      if (!res.ok) {
-        failures.push(`YouTube player (${clientConfig.client.clientName}): HTTP ${res.status}`);
-        continue;
-      }
+async function requestSupadata(url: URL, apiKey: string): Promise<SupadataResponse> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { Accept: "application/json", "x-api-key": apiKey },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === "TimeoutError";
+    throw new TranscriptProviderError(
+      timedOut ? "Supadata did not respond before the request timed out." : "Could not connect to Supadata.",
+      timedOut ? 504 : 502,
+    );
+  }
 
-      const data = (await res.json()) as {
-        captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: CaptionTrack[] } };
-      };
-      const tracks = data?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
-      const track = pickTrack(tracks);
-      if (!track?.baseUrl) {
-        failures.push(`YouTube player (${clientConfig.client.clientName}): no captions listed`);
-        continue;
-      }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw describeSupadataError(response.status, body);
 
-      const segments = await fetchCaptionUrl(track.baseUrl);
-      if (segments.map((segment) => segment.text).join(" ").length > 50) return segments;
-    } catch (error) {
-      failures.push(`YouTube player (${clientConfig.client.clientName}): ${error instanceof Error ? error.message : "request failed"}`);
+  const parsed = SupadataResponseSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new TranscriptProviderError("Supadata returned an unexpected transcript response.", 502);
+  }
+  return parsed.data;
+}
+
+function getJobFailureMessage(result: SupadataResponse): string {
+  const parsedError = SupadataErrorSchema.safeParse(result.error);
+  return parsedError.success
+    ? parsedError.data.message ?? parsedError.data.details ?? result.message ?? "Supadata could not retrieve captions."
+    : result.message ?? result.details ?? "Supadata could not retrieve captions.";
+}
+
+async function getNativeCaptionResponse(videoId: string): Promise<SupadataResponse> {
+  const apiKey = env.SUPADATA_API_KEY;
+  if (!apiKey) {
+    throw new TranscriptProviderError("Configure SUPADATA_API_KEY to fetch YouTube captions.", 503);
+  }
+
+  const transcriptUrl = new URL("/v1/transcript", SUPADATA_ORIGIN);
+  transcriptUrl.searchParams.set("url", `https://www.youtube.com/watch?v=${videoId}`);
+  transcriptUrl.searchParams.set("mode", "native");
+  transcriptUrl.searchParams.set("text", "false");
+
+  const initial = await requestSupadata(transcriptUrl, apiKey);
+  if (initial.status === "failed") {
+    throw new TranscriptProviderError(getJobFailureMessage(initial), 422);
+  }
+  if (!initial.jobId || initial.status === "completed") return initial;
+
+  const jobUrl = new URL(`/v1/transcript/${encodeURIComponent(initial.jobId)}`, SUPADATA_ORIGIN);
+  const deadline = Date.now() + JOB_TIMEOUT_MS;
+  let result = await requestSupadata(jobUrl, apiKey);
+  while (result.status !== "completed") {
+    if (result.status === "failed") {
+      throw new TranscriptProviderError(getJobFailureMessage(result), 422);
     }
+    if (result.status !== "queued" && result.status !== "active") {
+      throw new TranscriptProviderError("Supadata returned an invalid transcript job status.", 502);
+    }
+    if (Date.now() >= deadline) {
+      throw new TranscriptProviderError("Supadata is still processing this transcript. Try again shortly.", 504);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    result = await requestSupadata(jobUrl, apiKey);
   }
+  return result;
+}
 
-  const pageRes = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
-    headers: WEB_HEADERS,
-    signal: AbortSignal.timeout(CAPTION_TIMEOUT_MS),
-  }).catch((error: unknown) => {
-    failures.push(`YouTube watch page: ${error instanceof Error ? error.message : "request failed"}`);
-    return null;
-  });
-
-  if (!pageRes?.ok) {
-    const status = pageRes ? `HTTP ${pageRes.status}` : "network request failed";
-    throw new Error(
-      `Could not retrieve this video's captions (${status}). YouTube may block server-side caption access, or captions may be disabled. The library will try audio transcription next. ${failures.slice(-3).join("; ")}`
+async function fetchNativeSegments(videoId: string) {
+  const response = await getNativeCaptionResponse(videoId);
+  if (!Array.isArray(response.content) || response.content.length === 0) {
+    throw new TranscriptProviderError(
+      "No timestamped native captions were available for this video. This flow does not generate a transcript.",
+      422,
     );
   }
-
-  const html = await pageRes.text();
-  const captionsIdx = html.indexOf('"captionTracks"');
-  if (captionsIdx === -1) {
-    throw new Error(
-      "YouTube did not expose captions to the server. Captions may be disabled or blocked from server-side access; the library can try transcribing the video's audio instead."
-    );
+  if (response.content.length > 20_000) {
+    throw new TranscriptProviderError("This transcript exceeds the 20,000-segment limit.", 422);
   }
 
-  const segment = html.slice(captionsIdx, captionsIdx + 100_000);
-  const urlMatch = segment.match(/"baseUrl":"((?:\\.|[^"\\])*)"/);
-  if (!urlMatch) throw new Error("Could not extract caption URL from page.");
+  const segments = response.content
+    .map((chunk) => ({
+      startSeconds: chunk.offset / 1000,
+      endSeconds: (chunk.offset + chunk.duration) / 1000,
+      text: chunk.text,
+    }))
+    .sort((first, second) => first.startSeconds - second.startSeconds);
+  const parsedSegments = z.array(LibraryVideoSegmentSchema).min(1).max(20_000).safeParse(segments);
+  if (!parsedSegments.success) {
+    throw new TranscriptProviderError("Supadata returned captions with invalid timestamps or text.", 502);
+  }
 
-  const captionUrl = JSON.parse(`"${urlMatch[1]}"`) as string;
-  return fetchCaptionUrl(captionUrl);
+  const transcript = parsedSegments.data.map((segment) => segment.text).join(" ");
+  if (transcript.length > MAX_TRANSCRIPT_CHARACTERS) {
+    throw new TranscriptProviderError("This transcript exceeds the 1,000,000-character limit.", 422);
+  }
+  return { transcript, segments: parsedSegments.data };
 }
 
 export async function POST(req: NextRequest) {
-  let videoId: string | null = null;
+  let body: unknown;
   try {
-    const body = (await req.json()) as unknown;
-    const { url } = RequestSchema.parse(body);
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
+  }
 
-    videoId = extractVideoId(url.trim());
-    if (!videoId) {
-      return NextResponse.json(
-        { error: "Could not read the video ID. Paste the full YouTube URL — e.g. https://youtu.be/abc123xyz or https://youtube.com/watch?v=abc123xyz" },
-        { status: 400 }
-      );
+  const parsedRequest = RequestSchema.safeParse(body);
+  if (!parsedRequest.success) {
+    return NextResponse.json({ error: "Provide a YouTube URL or 11-character video ID." }, { status: 400 });
+  }
+  const videoId = getVideoId(parsedRequest.data.url);
+  if (!videoId) {
+    return NextResponse.json({ error: "Provide a valid YouTube video URL." }, { status: 400 });
+  }
+
+  try {
+    const { transcript, segments } = await fetchNativeSegments(videoId);
+    const result = YoutubeTranscriptResponseSchema.safeParse({ videoId, transcript, segments });
+    if (!result.success) {
+      throw new TranscriptProviderError("Supadata returned captions that could not be used by Library Studio.", 502);
     }
-
-    const segments = await fetchTranscript(videoId);
-    const transcript = segments.map((segment) => segment.text).join(" ");
-    return NextResponse.json({ transcript, segments, videoId });
+    return NextResponse.json(result.data);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to fetch transcript";
-    return NextResponse.json({ error: message, ...(videoId ? { videoId } : {}) }, { status: 500 });
+    const message = error instanceof Error ? error.message : "Failed to fetch YouTube captions.";
+    const status = error instanceof TranscriptProviderError ? error.status : 500;
+    return NextResponse.json({ error: message, videoId }, { status });
   }
 }

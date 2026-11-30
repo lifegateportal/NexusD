@@ -24,6 +24,7 @@ import {
   LibraryVideoRecordSchema,
   LibraryVideoSegmentSchema,
 } from "@/lib/schemas/library-video";
+import { YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
 import { MAX_VIDEO_SOURCE_FILE_BYTES, ShortAspectRatioSchema } from "@/lib/schemas/video-short";
 import { deleteShortSource, getShortSource, saveShortSource } from "@/lib/short-video-store";
 import { exportTrailerVideo } from "@/lib/trailer-video-export";
@@ -40,11 +41,6 @@ import {
 } from "@/lib/trailer-utils";
 
 const ErrorSchema = z.object({ error: z.string() });
-const TranscriptResponseSchema = z.object({
-  videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
-  transcript: z.string(),
-  segments: z.array(LibraryVideoSegmentSchema).min(1).max(20000),
-}).strict();
 const SavedProjectResponseSchema = z.object({ project: TrailerProjectSchema }).strict();
 const TrailerUploadResponseSchema = z.object({
   presignedUrl: z.string().url(),
@@ -413,8 +409,8 @@ export default function TrailerStudio() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: youtubeUrl.trim() }),
       });
-      const parsed = TranscriptResponseSchema.safeParse(body);
-      if (!parsed.success) throw new Error("YouTube transcript service returned an invalid transcript.");
+      const parsed = YoutubeTranscriptResponseSchema.safeParse(body);
+      if (!parsed.success) throw new Error("Supadata returned an invalid timestamped caption response.");
       const durationSeconds = Math.max(...parsed.data.segments.map((segment) => segment.endSeconds));
       const title = sourceTitle.trim() || `YouTube trailer ${parsed.data.videoId}`;
       const next = createProject({
@@ -433,7 +429,7 @@ export default function TrailerStudio() {
       setLocalVideoUrl(null);
       setSourceFileReady(false);
       localFileRef.current = null;
-      setNotice("Transcript loaded. Ask AI to curate moments, or edit the opening moment and add your own.");
+      setNotice("Timestamped captions loaded from Supadata. Ask AI to curate moments, or edit the opening moment and add your own.");
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Could not load this YouTube source.");
     } finally {
@@ -1337,7 +1333,7 @@ export default function TrailerStudio() {
           <div>
             <h2 className="text-lg font-bold text-white">Use another YouTube URL</h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-400">
-              For a video not yet in the approved library, load its timestamped transcript here. Rendering and publishing require an authorized source file.
+              For a video not yet in the approved library, fetch its existing timestamped captions through Supadata. Videos without YouTube captions cannot be transcribed in this flow. Rendering and publishing require an authorized source file.
             </p>
           </div>
           <label className="block">
@@ -1366,7 +1362,7 @@ export default function TrailerStudio() {
             disabled={busy || !youtubeUrl.trim()}
             className="min-h-12 rounded-xl bg-cyan-300 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
           >
-            {busy ? "Loading transcript…" : "Load embedded source"}
+            {busy ? "Loading captions…" : "Load captions & embedded source"}
           </button>
         </form>
 

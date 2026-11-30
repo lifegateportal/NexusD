@@ -1,9 +1,16 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
+import { z } from "zod";
 import type { LogEntry, PipelineStage } from "@/lib/types";
 import { IngestResultSchema, type IngestResult } from "@/lib/schemas/blueprint";
+import { YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
 import { storeVideoBlob, setVideoUrl, setYoutubeId } from "@/lib/video-store";
+
+const TranscriptErrorSchema = z.object({
+  error: z.string(),
+  videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/).optional(),
+}).strict();
 
 type UploadedFile = { name: string; size: number; type: string; content: string; raw?: File };
 
@@ -132,23 +139,27 @@ export function MediaUpload({ onLog, onBlueprint, onStageChange, onDeliveryChang
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
       });
-      const json = await res.json() as { transcript?: string; videoId?: string; error?: string };
-      if (!res.ok || json.error) {
+      const body: unknown = await res.json();
+      if (!res.ok) {
+        const parsedError = TranscriptErrorSchema.safeParse(body);
         // Persist the video ID even on transcript failure so the embed still renders
-        if (json.videoId) setYoutubeId(json.videoId);
-        throw new Error(json.error ?? "Failed to fetch transcript");
+        if (parsedError.success && parsedError.data.videoId) setYoutubeId(parsedError.data.videoId);
+        throw new Error(parsedError.success ? parsedError.data.error : `Caption request failed (HTTP ${res.status}).`);
       }
-      setYoutubeId(json.videoId!);
+      const parsed = YoutubeTranscriptResponseSchema.safeParse(body);
+      if (!parsed.success) throw new Error("Supadata returned an invalid timestamped caption response.");
+      const { videoId, transcript } = parsed.data;
+      setYoutubeId(videoId);
       const virtualFile: UploadedFile = {
-        name: `youtube-${json.videoId}.txt`,
-        size: json.transcript!.length,
+        name: `youtube-${videoId}.txt`,
+        size: transcript.length,
         type: "text/plain",
-        content: `[YouTube transcript: ${url}]\n\n${json.transcript}`,
+        content: `[YouTube transcript: ${url}]\n\n${transcript}`,
       };
       setFiles((prev) =>
         prev.some((f) => f.name === virtualFile.name) ? prev : [...prev, virtualFile]
       );
-      onLog({ level: "success", message: `YouTube transcript ready — ${json.transcript!.length.toLocaleString()} chars` });
+      onLog({ level: "success", message: `YouTube captions ready — ${transcript.length.toLocaleString()} chars` });
       setYoutubeUrl("");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed";
@@ -341,7 +352,7 @@ export function MediaUpload({ onLog, onBlueprint, onStageChange, onDeliveryChang
             value={youtubeUrl}
             onChange={(e) => setYoutubeUrl(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && fetchYoutubeTranscript()}
-            placeholder="Paste YouTube URL to auto-fetch transcript…"
+            placeholder="Paste YouTube URL to fetch existing captions…"
             className="min-h-12 flex-1 rounded-xl border border-slate-600 bg-slate-800/60 px-4 text-base text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
           />
           <button
