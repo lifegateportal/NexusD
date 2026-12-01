@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback, useId, useEffect, type ChangeEvent } from "react";
+import { z } from "zod";
 import { ProseEditor, ProseToolbarProvider, SharedProseToolbar } from "./ProseEditor";
 import { EbookProgressRing } from "@/app/components/EbookProgressRing";
 import { VoiceStudio } from "@/app/components/VoiceStudio";
@@ -38,6 +39,8 @@ import {
   EbookTranscriptImportSchema,
   SectionAssignmentSchema,
 } from "@/lib/schemas/ebook";
+import { LibraryVideoCatalogSchema, type LibraryVideo } from "@/lib/schemas/library-video";
+import { YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -2224,6 +2227,16 @@ export function EbookPipeline({
   const sourceTranscriptsRef = useRef<Array<{ label: string; text: string }>>([]);
   const sourceMapWriteRef = useRef(0);
   const sourceMapPersistenceQueueRef = useRef(Promise.resolve());
+  const [approvedVideos, setApprovedVideos] = useState<LibraryVideo[]>([]);
+  const [approvedVideosLoading, setApprovedVideosLoading] = useState(false);
+  const [approvedVideosError, setApprovedVideosError] = useState<string | null>(null);
+  const [selectedApprovedVideoId, setSelectedApprovedVideoId] = useState("");
+  const [youtubeTranscriptUrl, setYoutubeTranscriptUrl] = useState("");
+  const [transcriptSourceLoading, setTranscriptSourceLoading] = useState(false);
+  const [transcriptSourceType, setTranscriptSourceType] = useState<"approved-video" | "youtube-url" | null>(null);
+  const [transcriptSourceError, setTranscriptSourceError] = useState<string | null>(null);
+  const [transcriptSourceNotice, setTranscriptSourceNotice] = useState<string | null>(null);
+  const [selectedTranscriptSlot, setSelectedTranscriptSlot] = useState(0);
   const [audioSourceStatuses, setAudioSourceStatuses] = useState<Array<"idle" | "transcribing" | "complete" | "error" | "regenerating">>(["idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle"]);
   const sourceMapImportRef = useRef<HTMLInputElement | null>(null);
   const jobIdRef = useRef<string>(newJobId());
@@ -2243,6 +2256,41 @@ export function EbookPipeline({
   useEffect(() => {
     sourceTranscriptsRef.current = sourceTranscripts;
   }, [sourceTranscripts]);
+
+  useEffect(() => {
+    if (!pipelineRestoreReady) return;
+    let active = true;
+    setApprovedVideosLoading(true);
+    setApprovedVideosError(null);
+    void fetch("/api/library/videos", { cache: "no-store" })
+      .then(async (response) => {
+        const body: unknown = await response.json();
+        if (!response.ok) {
+          const parsedError = z.object({ error: z.string() }).safeParse(body);
+          throw new Error(parsedError.success ? parsedError.data.error : `Could not load approved videos (HTTP ${response.status}).`);
+        }
+        const parsed = LibraryVideoCatalogSchema.safeParse(body);
+        if (!parsed.success) throw new Error("The approved video Library returned an invalid catalog.");
+        if (!active) return;
+        setApprovedVideos(parsed.data.videos);
+        setSelectedApprovedVideoId((current) => (
+          parsed.data.videos.some((video) => video.videoId === current)
+            ? current
+            : parsed.data.videos[0]?.videoId ?? ""
+        ));
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setApprovedVideosError(loadError instanceof Error ? loadError.message : "Could not load approved videos.");
+        }
+      })
+      .finally(() => {
+        if (active) setApprovedVideosLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pipelineRestoreReady]);
 
   const addLog = useCallback((msg: string) => {
     const entry = `[${new Date().toLocaleTimeString()}] ${msg}`;
@@ -3131,10 +3179,82 @@ export function EbookPipeline({
   }, [addLog, persistSourceMapState, sectionAssignments]);
 
   // A slot is active if it has audio OR a pre-existing transcript
+  const availableTranscriptSlots = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(
+    (i) => !audioFiles[i] && !transcriptFiles[i]
+  );
+  const transcriptImportSlot = availableTranscriptSlots.includes(selectedTranscriptSlot)
+    ? selectedTranscriptSlot
+    : availableTranscriptSlots[0] ?? null;
   const activeSlotCount = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(
     (i) => audioFiles[i] || transcriptFiles[i]
   ).length;
   const canStart = activeSlotCount >= 1 && stage === "idle" && pipelineRestoreReady;
+
+  async function importTranscriptSource(source: { type: "approved-video"; videoId: string } | { type: "youtube-url"; url: string }) {
+    if (transcriptSourceLoading || !pipelineRestoreReady) return;
+    if (stage !== "idle") {
+      setTranscriptSourceError("Add transcript sources while the pipeline is idle. Start a fresh or idle book project first.");
+      return;
+    }
+    if (transcriptImportSlot === null) {
+      setTranscriptSourceError("Choose an empty transcript slot before importing another source.");
+      return;
+    }
+
+    setTranscriptSourceLoading(true);
+    setTranscriptSourceType(source.type);
+    setTranscriptSourceError(null);
+    setTranscriptSourceNotice(null);
+    try {
+      const response = await fetch("/api/ebook/transcript-source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(source),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) {
+        const parsedError = z.object({ error: z.string() }).safeParse(body);
+        throw new Error(parsedError.success ? parsedError.data.error : `Transcript import failed (HTTP ${response.status}).`);
+      }
+      const parsed = YoutubeTranscriptResponseSchema.safeParse(body);
+      if (!parsed.success) throw new Error("The transcript source returned invalid timestamps or transcript text.");
+
+      const slotLabel = `Slot-${transcriptImportSlot + 1}`;
+      const sourceLabel = source.type === "approved-video"
+        ? approvedVideos.find((video) => video.videoId === source.videoId)?.title ?? `Approved video ${source.videoId}`
+        : `YouTube video ${parsed.data.videoId}`;
+      const file = createTranscriptFile(sourceLabel, parsed.data.transcript);
+      setTranscriptFiles((previous) => {
+        const next = [...previous];
+        next[transcriptImportSlot] = file;
+        return next;
+      });
+      const nextTranscripts = [
+        ...sourceTranscriptsRef.current.filter((transcript) => transcript.label !== slotLabel),
+        { label: slotLabel, text: parsed.data.transcript },
+      ];
+      sourceTranscriptsRef.current = nextTranscripts;
+      setSourceTranscripts(nextTranscripts);
+      setAudioSourceStatuses((previous) => {
+        const next = [...previous];
+        next[transcriptImportSlot] = "complete";
+        return next;
+      });
+      await persistSourceMapState(sectionAssignments, nextTranscripts);
+      addLog(`✓ ${sourceLabel} imported into ${slotLabel} — ${countWords(parsed.data.transcript).toLocaleString()} words`);
+      setTranscriptSourceNotice(
+        `${sourceLabel} imported into Slot ${transcriptImportSlot + 1}. Save the project to keep this transcript with the named book.`,
+      );
+      setSelectedTranscriptSlot(availableTranscriptSlots.find((slot) => slot !== transcriptImportSlot) ?? transcriptImportSlot);
+    } catch (importError) {
+      const message = importError instanceof Error ? importError.message : "Could not import this transcript source.";
+      setTranscriptSourceError(message);
+      addLog(`✗ Transcript import failed: ${message}`);
+    } finally {
+      setTranscriptSourceLoading(false);
+      setTranscriptSourceType(null);
+    }
+  }
 
   // ── Audio Source Management Handlers ──────────────────────────────────────
 
@@ -4961,8 +5081,8 @@ export function EbookPipeline({
             Upload up to 4 hours of audio. Your voice and content — no additions, no fabrication.
           </p>
         </div>
-        {/* Save Project button — visible once the pipeline has started */}
-        {onSaveProject && stage !== "idle" && (
+        {/* Save Project button — available after the pipeline starts or a source is added */}
+        {onSaveProject && (stage !== "idle" || activeSlotCount > 0) && (
           <button
             type="button"
             onClick={() => {
@@ -5019,6 +5139,127 @@ export function EbookPipeline({
           >×</button>
         </div>
       )}
+
+      <section className="space-y-4 rounded-2xl border border-cyan-500/20 bg-slate-900/50 p-4 lg:p-5">
+        <div>
+          <h3 className="text-sm font-semibold uppercase tracking-widest text-slate-200">Import a video transcript</h3>
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            Approved videos use only complete caption lines inside their saved sermon boundaries. YouTube URLs fetch existing captions through Supadata; videos without captions cannot be transcribed here.
+          </p>
+        </div>
+
+        <label className="block text-sm font-medium text-slate-300 lg:max-w-sm">
+          Import into empty slot
+          <select
+            value={transcriptImportSlot === null ? "" : String(transcriptImportSlot)}
+            onChange={(event) => setSelectedTranscriptSlot(Number(event.target.value))}
+            disabled={isRunning || stage !== "idle" || !pipelineRestoreReady || transcriptSourceLoading || availableTranscriptSlots.length === 0}
+            className="mt-2 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-base text-white disabled:opacity-60"
+          >
+            {transcriptImportSlot === null && <option value="">All slots are occupied</option>}
+            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((slot) => {
+              const occupied = Boolean(audioFiles[slot] || transcriptFiles[slot]);
+              return (
+                <option key={slot} value={slot} disabled={occupied}>
+                  Slot {slot + 1}{occupied ? " — occupied" : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+            <label className="block text-sm font-medium text-slate-300">
+              Approved Library video
+              <select
+                value={selectedApprovedVideoId}
+                onChange={(event) => setSelectedApprovedVideoId(event.target.value)}
+                disabled={approvedVideosLoading || transcriptSourceLoading || approvedVideos.length === 0 || stage !== "idle"}
+                className="mt-2 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-base text-white disabled:opacity-60"
+              >
+                <option value="">
+                  {approvedVideosLoading ? "Loading approved videos…" : "Select an approved video"}
+                </option>
+                {approvedVideos.map((video) => (
+                  <option key={video.videoId} value={video.videoId}>{video.title}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => void importTranscriptSource({
+                type: "approved-video",
+                videoId: selectedApprovedVideoId,
+              })}
+              disabled={
+                !selectedApprovedVideoId
+                || transcriptImportSlot === null
+                || transcriptSourceLoading
+                || isRunning
+                || stage !== "idle"
+                || !pipelineRestoreReady
+              }
+              className="min-h-12 w-full rounded-xl border border-cyan-700 px-4 text-sm font-semibold text-cyan-100 disabled:opacity-50"
+            >
+              {transcriptSourceType === "approved-video"
+                ? "Importing sermon transcript…"
+                : "Import sermon transcript"}
+            </button>
+            {!approvedVideosLoading && !approvedVideosError && approvedVideos.length === 0 && (
+              <p className="text-xs text-amber-200">No approved videos with saved sermon boundaries are available.</p>
+            )}
+            {approvedVideosError && (
+              <p role="alert" className="text-xs text-rose-200">{approvedVideosError}</p>
+            )}
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+            <label className="block text-sm font-medium text-slate-300">
+              YouTube URL
+              <input
+                type="url"
+                value={youtubeTranscriptUrl}
+                onChange={(event) => setYoutubeTranscriptUrl(event.target.value)}
+                placeholder="https://youtube.com/watch?v=…"
+                disabled={transcriptSourceLoading || isRunning || stage !== "idle" || !pipelineRestoreReady}
+                className="mt-2 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-base text-white placeholder:text-slate-500 disabled:opacity-60"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => void importTranscriptSource({
+                type: "youtube-url",
+                url: youtubeTranscriptUrl.trim(),
+              })}
+              disabled={
+                !youtubeTranscriptUrl.trim()
+                || transcriptImportSlot === null
+                || transcriptSourceLoading
+                || isRunning
+                || stage !== "idle"
+                || !pipelineRestoreReady
+              }
+              className="min-h-12 w-full rounded-xl bg-cyan-600 px-4 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {transcriptSourceType === "youtube-url"
+                ? "Fetching captions…"
+                : "Fetch captions with Supadata"}
+            </button>
+          </div>
+        </div>
+
+        {transcriptSourceError && (
+          <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-3 text-sm text-rose-200">
+            {transcriptSourceError}
+          </p>
+        )}
+        {transcriptSourceNotice && (
+          <p role="status" className="rounded-xl border border-emerald-900 bg-emerald-950/30 p-3 text-sm text-emerald-200">
+            {transcriptSourceNotice}
+          </p>
+        )}
+      </section>
 
       {/* Audio + Transcript Upload Grid */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
