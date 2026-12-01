@@ -3190,7 +3190,7 @@ export function EbookPipeline({
   ).length;
   const canStart = activeSlotCount >= 1 && stage === "idle" && pipelineRestoreReady;
 
-  async function importTranscriptSource(source: { type: "approved-video"; videoId: string } | { type: "youtube-url"; url: string }) {
+  async function importTranscriptSource(source: { source: "approved-video"; videoId: string } | { source: "youtube-url"; url: string }) {
     if (transcriptSourceLoading || !pipelineRestoreReady) return;
     if (stage !== "idle") {
       setTranscriptSourceError("Add transcript sources while the pipeline is idle. Start a fresh or idle book project first.");
@@ -3202,7 +3202,7 @@ export function EbookPipeline({
     }
 
     setTranscriptSourceLoading(true);
-    setTranscriptSourceType(source.type);
+    setTranscriptSourceType(source.source);
     setTranscriptSourceError(null);
     setTranscriptSourceNotice(null);
     try {
@@ -3220,7 +3220,7 @@ export function EbookPipeline({
       if (!parsed.success) throw new Error("The transcript source returned invalid timestamps or transcript text.");
 
       const slotLabel = `Slot-${transcriptImportSlot + 1}`;
-      const sourceLabel = source.type === "approved-video"
+      const sourceLabel = source.source === "approved-video"
         ? approvedVideos.find((video) => video.videoId === source.videoId)?.title ?? `Approved video ${source.videoId}`
         : `YouTube video ${parsed.data.videoId}`;
       const file = createTranscriptFile(sourceLabel, parsed.data.transcript);
@@ -5189,7 +5189,7 @@ export function EbookPipeline({
             <button
               type="button"
               onClick={() => void importTranscriptSource({
-                type: "approved-video",
+                source: "approved-video",
                 videoId: selectedApprovedVideoId,
               })}
               disabled={
@@ -5229,7 +5229,7 @@ export function EbookPipeline({
             <button
               type="button"
               onClick={() => void importTranscriptSource({
-                type: "youtube-url",
+                source: "youtube-url",
                 url: youtubeTranscriptUrl.trim(),
               })}
               disabled={
