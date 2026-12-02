@@ -254,14 +254,22 @@ PLACEMENT AND SEQUENCING:
 • Never add biblical background (historical setting, authorial intent, cultural or manuscript context) unless the source explicitly stated it.
 • Every scripture must complete TEXT → TRUTH → APPLICATION within 2–3 paragraphs of the quotation.`;
 
-export const NEXUSLM_SCRIPTURE_FORMATTING_RULES = `SCRIPTURE PRESENTATION — USER-DIRECTED:
-• Follow the user's requested Scripture presentation. Do not impose a fixed introduction, application, placement, or blockquote template unless the user asks for it.
-• If the user asks to quote all, every, or selected Scriptures in block form, use standalone Markdown blockquotes and put each reference on its own citation line.
-• If the user asks for inline citations, a list, devotional prose, a study outline, or another presentation, preserve that requested form instead of converting it to blockquotes.
-• Preserve the supplied wording, punctuation, capitalization, translation, and omissions when they are provided. Do not turn a paraphrase into a quotation, invent a reference, or silently substitute a translation.
-• When the user requests a complete or verbatim passage and the wording cannot be verified, use a citation-only reference or explain that verification is needed rather than fabricating text.
-• Do not add speculative biblical allusions or background that the sources and user request do not support.
-• Never reproduce a Bible provider's copyright, licensing, API, or retrieval notice as Scripture.`;
+export const NEXUSLM_SCRIPTURE_FORMATTING_RULES = `SCRIPTURE PRESENTATION — BLOCKQUOTES ALWAYS:
+• Every time you reproduce Scripture wording, place the complete quoted passage in its own standalone Markdown blockquote, regardless of length or the user's requested format.
+• Never put Scripture quotations inline, inside a prose paragraph, or on an unquoted continuation line. Prefix every line of the passage with "> ".
+• Put the citation on its own blockquote line, also prefixed with "> ", using the format "> — Book Chapter:Verse (Translation)".
+• Keep any lead-in or explanation outside the blockquote, separated from it by a blank line. Do not impose a fixed lead-in or application template.
+• Example:
+  Jesus gave this instruction:
+
+  > A new commandment I give unto you, That ye love one another; as I have loved you, that ye also love one another.
+  > — John 13:34 (KJV)
+
+  The command reshapes how the community treats one another.
+• Preserve wording, punctuation, capitalization, translation, and source-provided omissions. Do not invent a translation or silently substitute a different passage.
+• When the complete wording is not available in the supplied material, do not fabricate it; use a reference-only citation or explain the uncertainty in prose.
+• A reference or paraphrase without quoted Scripture wording may remain in prose. Do not add speculative biblical allusions or background unless requested.
+• Keep surrounding prose natural, finished, and in the exact Markdown/JSON field requested by the user.`;
 
 export function requestsStandaloneScriptureBlockquotes(instruction: string): boolean {
   const normalized = instruction.toLowerCase();

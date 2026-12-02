@@ -41,6 +41,7 @@ import {
 } from "@/lib/schemas/ebook";
 import { LibraryVideoCatalogSchema, type LibraryVideo } from "@/lib/schemas/library-video";
 import { YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
+import type { NexusLMBookOutline } from "@/lib/nexuslm-book-outline";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -92,44 +93,6 @@ export type EbookPipelineSnapshot = {
   bookTitle: string | null;
   chapterCount: number;
   frontMatterSections: number;
-};
-
-type SimpleBookResponse = {
-  bookTitle: string;
-  subtitle: string;
-  authorName: string;
-  sourceSegments?: Array<{
-    id: string;
-    sourceAudio: `audio-${number}`;
-    topic: string;
-    rawText: string;
-    estimatedWordCount: number;
-  }>;
-  sectionSourceLinks?: Array<{
-    chapterNumber: number;
-    chapterTitle: string;
-    sectionNumber: number;
-    heading: string;
-    sourceSegmentIds: string[];
-    transcriptExcerpts: string[];
-    keyPoints: string[];
-  }>;
-  chapters: Array<{
-    number: number;
-    title: string;
-    intro?: string;
-    premise?: string;
-    epigraph?: string;
-    sections: Array<{
-      sectionNumber: number;
-      heading: string;
-      body: string;
-      keyClaims?: string[];
-    }>;
-    forwardQuestion?: string;
-    keyTakeaways?: string[];
-    reflectionQuestions?: string[];
-  }>;
 };
 
 type SimpleDirectFrontMatterResponse = FrontBackMatter & {
@@ -3900,7 +3863,6 @@ export function EbookPipeline({
           ? slotTranscripts
           : [{ label: "Slot-1", text: teachingTranscript }];
 
-        const desiredChapters = Math.max(3, Math.min(12, slotWriteList.length));
         const builtChapters: ChapterDraft[] = (acc.chapters ?? []).filter(
           (chapter) => chapter.status === "complete" && chapter.sections.length > 0
         );
@@ -3914,8 +3876,24 @@ export function EbookPipeline({
         acc.sectionAssignments = [...(acc.sectionAssignments ?? [])];
         await checkpoint("writing");
 
-        let bookTitleFromRuns = builtChapters[0]?.title || "";
-        let subtitleFromRuns = "";
+        addLog("Simple Direct Book Mode: planning the book outline…");
+        const outlineResponse = await postJson<{ outline: NexusLMBookOutline }>("/api/ebook/nexuslm/outline", {
+          bookTitle: "Untitled book",
+          subtitle: "",
+          authorName: "the Author",
+          chapterCount: slotWriteList.length,
+          oneChapterPerSlot: true,
+          responseLength: "default",
+          conversationInstructions: [
+            `Target audience: ${targetAudience || "not specified"}`,
+            `Author voice: ${simpleVoiceDNA.toneProfile || "not specified"}`,
+            `Author instructions: ${authorInstructions || "none"}`,
+          ],
+          transcripts: slotWriteList,
+        });
+        const outline = outlineResponse.outline;
+        let bookTitleFromRuns = outline.bookTitle || builtChapters[0]?.title || "";
+        let subtitleFromRuns = outline.subtitle || "";
         let authorNameFromRuns = "the Author";
 
         for (let slotIndex = builtChapters.length; slotIndex < slotWriteList.length; slotIndex++) {
@@ -3925,34 +3903,42 @@ export function EbookPipeline({
 
           addLog(`Simple Direct Book Mode: writing chapter ${chapterNumber}/${slotWriteList.length} from ${slot.label}…`);
 
-          const simple = await postJson<SimpleBookResponse>("/api/ebook/simple-book", {
-            rawTranscript: slot.text,
-            slotTranscripts: [slot],
+          const draftResponse = await postJson<{ chapter: ChapterDraft }>("/api/ebook/nexuslm/draft", {
+            instruction: "Write the complete chapter from the supplied book outline. Follow this chapter's purpose and planned sections while developing polished, source-grounded reader-facing prose.",
+            chapterNumber,
+            book: {
+              title: outline.bookTitle,
+              chapters: outline.chapters.map(({ number, title }) => ({ number, title })),
+              manuscriptChapter: null,
+            },
+            outline,
+            transcripts: [slot],
+            conversationInstructions: [
+              `Target audience: ${targetAudience || "not specified"}`,
+              `Author voice: ${simpleVoiceDNA.toneProfile || "not specified"}`,
+              `Author instructions: ${authorInstructions || "none"}`,
+            ],
+            persona: "the author",
+            agent: "nexusR1",
+            writingStyle: "book-prose",
+            responseLength: "default",
+            transcriptScope: "selected",
+            selectedTranscriptLabel: slot.label,
             targetAudience,
-            coreThesis: "",
             voiceTone: simpleVoiceDNA.toneProfile,
             authorInstructions,
-            desiredChapters,
-            oneChapterPerSlot: true,
-            eBookModel: selectedEbookModel,
             llmTemperature: simpleDirectTemperature,
-            voiceDNA: simpleVoiceDNA,
           });
+          const chapter = draftResponse.chapter;
+          if (!bookTitleFromRuns) bookTitleFromRuns = outline.bookTitle.trim();
+          if (!subtitleFromRuns) subtitleFromRuns = outline.subtitle.trim();
+          authorNameFromRuns = "the Author";
 
-          if (!bookTitleFromRuns) bookTitleFromRuns = (simple.bookTitle || "").trim();
-          if (!subtitleFromRuns) subtitleFromRuns = (simple.subtitle || "").trim();
-          authorNameFromRuns = (simple.authorName || authorNameFromRuns).trim();
-
-          const chapter = simple.chapters?.[0];
-          if (!chapter) {
-            throw new Error(`Simple Direct Book Mode failed: ${slot.label} returned no chapter`);
-          }
-
-          const builtSections = (chapter.sections ?? []).map((section, sectionIndex) => {
-            const body = (section.body ?? "").trim();
+          const builtSections = chapter.sections.map((section, sectionIndex) => {
+            const body = section.body.trim();
             return {
               chapterNumber,
-              sectionNumber: sectionIndex + 1,
+              sectionNumber: section.sectionNumber || sectionIndex + 1,
               heading: (section.heading || `Section ${sectionIndex + 1}`).trim(),
               body,
               wordCount: countWords(body),
@@ -3962,95 +3948,43 @@ export function EbookPipeline({
 
           const builtChapter: ChapterDraft = {
             number: chapterNumber,
-            title: (chapter.title || `Chapter ${chapterNumber}`).trim(),
-            intro: chapter.intro?.trim() || chapter.premise?.trim() || "",
-            epigraph: chapter.epigraph?.trim() || "",
+            title: (chapter.title || outline.chapters[slotIndex]?.title || `Chapter ${chapterNumber}`).trim(),
+            intro: chapter.intro.trim(),
+            epigraph: chapter.epigraph.trim(),
             sections: builtSections,
-            forwardQuestion: chapter.forwardQuestion?.trim() || "",
-            keyTakeaways: (chapter.keyTakeaways ?? []).map((value) => value.trim()).filter(Boolean),
-            reflectionQuestions: (chapter.reflectionQuestions ?? []).map((value) => value.trim()).filter(Boolean),
+            forwardQuestion: chapter.forwardQuestion.trim(),
+            keyTakeaways: chapter.keyTakeaways.map((value) => value.trim()).filter(Boolean),
+            reflectionQuestions: chapter.reflectionQuestions.map((value) => value.trim()).filter(Boolean),
             totalWordCount: builtSections.reduce((sum, section) => sum + section.wordCount, 0),
-            status: "complete" as const,
+            status: "complete",
           };
 
           builtChapters.push(builtChapter);
           setChapters([...builtChapters]);
 
-          const responseSegments = (simple.sourceSegments ?? []).filter((seg) => (seg.rawText ?? "").trim().length > 0);
-          const mappedSegments = responseSegments.length > 0
-            ? responseSegments.map((seg, idx) => ({
-                id: `${sourceAudio}-seg-${idx + 1}`,
-                sourceAudio,
-                topic: (seg.topic || `Segment ${idx + 1}`).trim(),
-                rawText: seg.rawText,
-                keyPoints: [],
-                quotes: [],
-                estimatedWordCount: Math.max(1, seg.estimatedWordCount || countWords(seg.rawText)),
-              }))
-            : [{
-                id: `${sourceAudio}-seg-1`,
-                sourceAudio,
-                topic: slot.label,
-                rawText: slot.text,
-                keyPoints: [],
-                quotes: [],
-                estimatedWordCount: Math.max(1, countWords(slot.text)),
-              }];
+          const mappedSegments: ContentMap["segments"] = [{
+            id: `${sourceAudio}-seg-1`,
+            sourceAudio,
+            topic: slot.label,
+            rawText: slot.text,
+            keyPoints: [],
+            quotes: [],
+            estimatedWordCount: Math.max(1, countWords(slot.text)),
+          }];
           simpleSegments.push(...mappedSegments);
-
-          const responseLinks = (simple.sectionSourceLinks ?? []).filter((l) => (l.chapterNumber || chapterNumber) > 0);
-          const chapterLinks = responseLinks.length > 0
-            ? responseLinks
-            : builtSections.map((section) => ({
-                chapterNumber,
-                chapterTitle: builtChapter.title,
-                sectionNumber: section.sectionNumber,
-                heading: section.heading,
-                sourceSegmentIds: mappedSegments.map((segment) => segment.id),
-                transcriptExcerpts: mappedSegments.map((segment) => segment.rawText),
-                keyPoints: [],
-              }));
-
-          // Guarantee source-map completeness: if any segment was not linked by the API,
-          // append it to the last section so every transcript block remains reviewable.
-          const linkedSegmentIds = new Set(
-            chapterLinks.flatMap((link) => (link.sourceSegmentIds ?? []).filter(Boolean))
-          );
-          const unlinkedSegments = mappedSegments.filter((segment) => !linkedSegmentIds.has(segment.id));
-          if (unlinkedSegments.length > 0 && chapterLinks.length > 0) {
-            const lastIndex = chapterLinks.length - 1;
-            const target = chapterLinks[lastIndex];
-            chapterLinks[lastIndex] = {
-              ...target,
-              sourceSegmentIds: [
-                ...(target.sourceSegmentIds ?? []),
-                ...unlinkedSegments.map((segment) => segment.id),
-              ],
-              transcriptExcerpts: [
-                ...(target.transcriptExcerpts ?? []),
-                ...unlinkedSegments.map((segment) => segment.rawText),
-              ],
-            };
-          }
 
           for (let i = 0; i < builtSections.length; i++) {
             const section = builtSections[i];
-            const link = chapterLinks.find((l) => l.sectionNumber === section.sectionNumber) ?? chapterLinks[i];
             const nextSection = builtSections[i + 1];
-            const linkedIds = (link?.sourceSegmentIds ?? []).filter(Boolean);
-            const resolvedIds = linkedIds.length > 0 ? linkedIds : mappedSegments.map((segment) => segment.id);
-            const resolvedExcerpts = resolvedIds
-              .map((id) => mappedSegments.find((segment) => segment.id === id)?.rawText || "")
-              .filter((text) => text.trim().length > 0);
-
+            const resolvedIds = mappedSegments.map((segment) => segment.id);
             simpleAssignments.push({
               chapterNumber,
               chapterTitle: builtChapter.title,
               sectionNumber: section.sectionNumber,
               heading: section.heading,
-              transcriptExcerpts: resolvedExcerpts,
+              transcriptExcerpts: [slot.text],
               quotes: [],
-              keyPoints: (link?.keyPoints ?? []).map((point) => point.trim()).filter(Boolean),
+              keyPoints: [],
               voiceDNA: simpleVoiceDNA,
               previousSectionEnding: "",
               nextSectionHeading: nextSection?.heading,

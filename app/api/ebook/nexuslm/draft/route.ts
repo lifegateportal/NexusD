@@ -8,6 +8,7 @@ import {
 } from "@/lib/nexuslm-conversation";
 import { EM_DASH_MINIMIZATION_RULES } from "@/lib/editorial-style-bible";
 import { ChapterDraftSchema } from "@/lib/schemas/ebook";
+import { NEXUSLM_SCRIPTURE_FORMATTING_RULES } from "@/lib/scripture-formatter";
 import { NexusLMWritingStyleSchema, NEXUSLM_WRITING_STYLES } from "@/lib/nexuslm-writing-styles";
 import { NexusLMAgentSchema } from "@/lib/nexuslm-agents";
 import { explicitNexusLMChapterWordLimit, NexusLMResponseLengthSchema, NEXUSLM_RESPONSE_LENGTHS, sanitizeNexusLMText } from "@/lib/nexuslm-response";
@@ -119,7 +120,7 @@ ${outlineChapter ? "The saved book outline is the required structure for this ch
 SECTION COMPLETENESS: Include every section required by the outline, in the same order, with its exact heading. Never omit or merge an outlined section to meet the word budget. Give each section meaningful, source-supported prose. If the source provides little material for a section, write that section concisely rather than omitting it or inventing material.
 Apply relevant requirements and corrections from the user's chat instructions. Follow the latest applicable user instruction when it conflicts with a general formatting preference.
 Use only connective wording and transitions as original composition; they must not introduce new information or change the source's meaning. Preserve significant points without exaggeration, omission, or unsupported expansion. Remove live-audience language without changing the teaching.
-SCRIPTURE PRESENTATION: By default, put every direct Scripture quotation in a standalone Markdown blockquote. Prefix each line of quoted verse text with "> " and put its reference on its own blockquote line. Never leave quoted verse text inline. Follow an explicit, newer user instruction if it requests another Scripture format. Do not invent verse text or references.
+${NEXUSLM_SCRIPTURE_FORMATTING_RULES}
   CHAPTER OPENING PLACEMENT: Leave the ChapterDraft intro field empty. Do not write a separate premise, overview, thesis summary, or chapter-preview block before the body. The actual chapter introduction belongs in the opening paragraphs of Section 1, written as finished reader-facing prose that enters the chapter's material directly. Section 1 must begin with the chapter body, not planning language or a summary of what the chapter will discuss.
   SERIES-SERMON TO BOOK TRANSFORMATION: Sermon transcripts may recap earlier messages. Treat that recap as source context, not as mandatory chapter-opening material. Do not open with "last week," "as we saw," "continuing this series," or a replay of an earlier chapter. If the recap helps orient the reader, compress it into the shortest useful bridge and pivot quickly to this chapter's new movement. Write for a reader who may not have attended the sermon, and do not make the book repeat live-series catch-up.
   ${EM_DASH_MINIMIZATION_RULES}
