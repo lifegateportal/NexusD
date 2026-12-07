@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, PointerEvent } from "react";
 import { z } from "zod";
 import LibraryYouTubePlayer from "@/app/components/LibraryYouTubePlayer";
 import { DirectorVideoCatalogSchema, LibraryVideoSegmentSchema } from "@/lib/schemas/library-video";
@@ -11,6 +11,134 @@ const ErrorSchema = z.object({ error: z.string() });
 type Catalog = z.infer<typeof DirectorVideoCatalogSchema>;
 type Video = Catalog["videos"][number];
 type Action = "save-transcript" | "save-details" | "approve" | "unpublish" | "delete";
+
+function DragReorderList<T>({
+  items,
+  getKey,
+  getLabel,
+  onReorder,
+  disabled,
+  label,
+}: {
+  items: T[];
+  getKey: (item: T) => string;
+  getLabel: (item: T) => string;
+  onReorder: (items: T[]) => void;
+  disabled: boolean;
+  label: string;
+}) {
+  const listRef = useRef<HTMLOListElement>(null);
+  const sourceIndexRef = useRef<number | null>(null);
+  const targetIndexRef = useRef<number | null>(null);
+  const displayItemsRef = useRef(items);
+  const [displayItems, setDisplayItems] = useState(items);
+  const [sourceIndex, setSourceIndex] = useState<number | null>(null);
+  const [targetIndex, setTargetIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    displayItemsRef.current = items;
+    setDisplayItems(items);
+  }, [items]);
+
+  function startDrag(index: number, event: PointerEvent<HTMLButtonElement>) {
+    if (disabled || event.button !== 0) return;
+    event.preventDefault();
+    sourceIndexRef.current = index;
+    targetIndexRef.current = index;
+    displayItemsRef.current = items;
+    setDisplayItems(items);
+    setSourceIndex(index);
+    setTargetIndex(index);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function updateTarget(event: PointerEvent<HTMLOListElement>) {
+    const list = listRef.current;
+    if (sourceIndexRef.current === null || !list) return;
+    const rows = [...list.querySelectorAll<HTMLElement>("[data-order-index]")];
+    if (!rows.length) return;
+    const firstBounds = rows[0].getBoundingClientRect();
+    const lastBounds = rows[rows.length - 1].getBoundingClientRect();
+    let nextIndex: number | null = null;
+    if (event.clientY <= firstBounds.top) nextIndex = 0;
+    else if (event.clientY >= lastBounds.bottom) nextIndex = rows.length - 1;
+    else {
+      const target = rows.find((row) => {
+        const bounds = row.getBoundingClientRect();
+        return event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+      });
+      if (target) nextIndex = Number(target.dataset.orderIndex);
+    }
+    if (nextIndex !== null) {
+      const currentIndex = sourceIndexRef.current;
+      if (currentIndex !== null && currentIndex !== nextIndex) {
+        const reordered = [...displayItemsRef.current];
+        const [moved] = reordered.splice(currentIndex, 1);
+        reordered.splice(nextIndex, 0, moved);
+        displayItemsRef.current = reordered;
+        sourceIndexRef.current = nextIndex;
+        setDisplayItems(reordered);
+        setSourceIndex(nextIndex);
+      }
+      targetIndexRef.current = nextIndex;
+      setTargetIndex(nextIndex);
+    }
+
+    const listBounds = list.getBoundingClientRect();
+    if (event.clientY < listBounds.top + 32) list.scrollTop -= 12;
+    else if (event.clientY > listBounds.bottom - 32) list.scrollTop += 12;
+  }
+
+  function finishDrag() {
+    if (sourceIndexRef.current !== null) onReorder(displayItemsRef.current);
+    sourceIndexRef.current = null;
+    targetIndexRef.current = null;
+    setSourceIndex(null);
+    setTargetIndex(null);
+  }
+
+  function cancelDrag() {
+    sourceIndexRef.current = null;
+    targetIndexRef.current = null;
+    setSourceIndex(null);
+    setTargetIndex(null);
+  }
+
+  return (
+    <ol
+      ref={listRef}
+      aria-label={label}
+      onPointerMove={updateTarget}
+      onPointerUp={finishDrag}
+      onPointerCancel={cancelDrag}
+      className="max-h-80 divide-y divide-slate-800 overflow-y-auto overscroll-contain"
+    >
+      {displayItems.map((item, index) => (
+        <li
+          key={getKey(item)}
+          data-order-index={index}
+          className={`flex min-w-0 items-center gap-3 py-2 transition-[transform,background-color,box-shadow] duration-150 first:pt-0 last:pb-0 ${sourceIndex === index ? "relative z-10 scale-[1.01] rounded-lg bg-slate-800 shadow-lg ring-1 ring-cyan-400/70" : ""} ${targetIndex === index && sourceIndex !== null && sourceIndex !== index ? "border-t-2 border-cyan-400" : ""}`}
+        >
+          <span className="w-8 shrink-0 text-center text-sm tabular-nums text-slate-500">{index + 1}</span>
+          <span className="min-w-0 flex-1 text-sm font-medium text-slate-200">{getLabel(item)}</span>
+          <button
+            type="button"
+            aria-label={`Drag to reorder ${getLabel(item)}`}
+            disabled={disabled}
+            onPointerDown={(event) => startDrag(index, event)}
+            className="flex min-h-12 min-w-12 cursor-grab touch-none select-none items-center justify-center rounded-lg border border-slate-700 text-slate-300 active:cursor-grabbing disabled:opacity-40"
+          >
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="h-5 w-5">
+              <circle cx="8" cy="5" r="1.5" /><circle cx="16" cy="5" r="1.5" />
+              <circle cx="8" cy="12" r="1.5" /><circle cx="16" cy="12" r="1.5" />
+              <circle cx="8" cy="19" r="1.5" /><circle cx="16" cy="19" r="1.5" />
+            </svg>
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 async function responseError(response: Response, body: unknown): Promise<Error> {
   const parsed = ErrorSchema.safeParse(body);
@@ -63,6 +191,8 @@ export default function DirectorVideos() {
   const [newSermonStart, setNewSermonStart] = useState("");
   const [newSermonEnd, setNewSermonEnd] = useState("");
   const [playlistOrderSelection, setPlaylistOrderSelection] = useState("");
+  const [playlistNamesDraft, setPlaylistNamesDraft] = useState<string[] | null>(null);
+  const [playlistVideoDrafts, setPlaylistVideoDrafts] = useState<Record<string, string[]>>({});
   const [queueSearch, setQueueSearch] = useState("");
   const [visibleVideoLimit, setVisibleVideoLimit] = useState(50);
   const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
@@ -254,6 +384,11 @@ export default function DirectorVideos() {
       const parsed = z.object({ catalog: DirectorVideoCatalogSchema }).safeParse(body);
       if (!parsed.success) throw new Error("Playlist update returned an invalid catalog.");
       setCatalog(parsed.data.catalog);
+      setPlaylistVideoDrafts((current) => {
+        const next = { ...current };
+        delete next[playlist];
+        return next;
+      });
       setNotice(`Saved the “${playlist}” playlist order.`);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not save playlist order.");
@@ -277,6 +412,7 @@ export default function DirectorVideos() {
       const parsed = z.object({ catalog: DirectorVideoCatalogSchema }).safeParse(body);
       if (!parsed.success) throw new Error("Playlist update returned an invalid catalog.");
       setCatalog(parsed.data.catalog);
+      setPlaylistNamesDraft(null);
       setNotice("Saved the public playlist order.");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not save playlist order.");
@@ -289,17 +425,20 @@ export default function DirectorVideos() {
   const publishedVideos = videos.filter((video) => video.status === "published");
   const availablePlaylists = [...new Set(publishedVideos.flatMap((video) => video.playlists))]
     .sort((left, right) => left.localeCompare(right));
-  const playlists = [
+  const savedPlaylists = [
     ...(catalog?.playlistOrder ?? []).filter((playlist) => availablePlaylists.includes(playlist)),
     ...availablePlaylists.filter((playlist) => !(catalog?.playlistOrder ?? []).includes(playlist)),
   ];
+  const playlists = playlistNamesDraft ?? savedPlaylists;
+  const playlistNamesDirty = playlistNamesDraft !== null
+    && playlistNamesDraft.join("\0") !== savedPlaylists.join("\0");
   const selectedPlaylist = playlists.includes(playlistOrderSelection)
     ? playlistOrderSelection
     : playlists[0] ?? "";
   const playlistOrderIndex = new Map(
     (catalog?.playlistOrders[selectedPlaylist] ?? []).map((videoId, index) => [videoId, index]),
   );
-  const playlistVideos = publishedVideos
+  const savedPlaylistVideos = publishedVideos
     .filter((video) => video.playlists.includes(selectedPlaylist))
     .sort((left, right) => {
       const leftIndex = playlistOrderIndex.get(left.videoId);
@@ -308,6 +447,20 @@ export default function DirectorVideos() {
       if (rightIndex === undefined) return -1;
       return leftIndex - rightIndex;
     });
+  const savedPlaylistVideoIds = savedPlaylistVideos.map((video) => video.videoId);
+  const videoById = new Map(savedPlaylistVideos.map((video) => [video.videoId, video]));
+  const playlistVideoOrder = playlistVideoDrafts[selectedPlaylist];
+  const playlistVideos = playlistVideoOrder
+    ? [
+      ...playlistVideoOrder.flatMap((videoId) => {
+        const video = videoById.get(videoId);
+        return video ? [video] : [];
+      }),
+      ...savedPlaylistVideos.filter((video) => !playlistVideoOrder.includes(video.videoId)),
+    ]
+    : savedPlaylistVideos;
+  const playlistVideosDirty = playlistVideoOrder !== undefined
+    && playlistVideos.map((video) => video.videoId).join("\0") !== savedPlaylistVideoIds.join("\0");
   const matchingVideos = useMemo(() => {
     const needle = queueSearch.trim().toLocaleLowerCase();
     return videos.filter((video) => !needle || video.title.toLocaleLowerCase().includes(needle));
@@ -456,49 +609,38 @@ export default function DirectorVideos() {
 
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-4 text-sm text-rose-200">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-900 bg-emerald-950/30 p-4 text-sm text-emerald-200">{notice}</p>}
-      <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/30 p-4 sm:p-5">
+      <section className="max-h-[34rem] space-y-4 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/30 p-4 sm:p-5">
         <div>
           <h2 className="text-xl font-bold text-white">Arrange public playlists</h2>
           <p className="mt-1 text-sm text-slate-400">This controls the playlist order visitors see.</p>
         </div>
         {playlists.length ? (
-          <ol className="divide-y divide-slate-800">
-            {playlists.map((playlist, index) => (
-              <li key={playlist} className="flex min-w-0 items-center gap-3 py-2 first:pt-0 last:pb-0">
-                <span className="w-8 shrink-0 text-center text-sm tabular-nums text-slate-500">{index + 1}</span>
-                <span className="min-w-0 flex-1 text-sm font-medium text-slate-200">{playlist}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const reordered = [...playlists];
-                    [reordered[index - 1], reordered[index]] = [reordered[index], reordered[index - 1]];
-                    void savePlaylistNames(reordered);
-                  }}
-                  disabled={index === 0 || busyVideoId !== null || discovering}
-                  aria-label={`Move ${playlist} playlist up`}
-                  className="min-h-12 min-w-12 rounded-lg border border-slate-700 text-lg text-slate-200 disabled:opacity-35"
-                >↑</button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const reordered = [...playlists];
-                    [reordered[index], reordered[index + 1]] = [reordered[index + 1], reordered[index]];
-                    void savePlaylistNames(reordered);
-                  }}
-                  disabled={index === playlists.length - 1 || busyVideoId !== null || discovering}
-                  aria-label={`Move ${playlist} playlist down`}
-                  className="min-h-12 min-w-12 rounded-lg border border-slate-700 text-lg text-slate-200 disabled:opacity-35"
-                >↓</button>
-              </li>
-            ))}
-          </ol>
+          <DragReorderList
+            items={playlists}
+            getKey={(playlist) => playlist}
+            getLabel={(playlist) => playlist}
+            onReorder={setPlaylistNamesDraft}
+            disabled={busyVideoId !== null || discovering}
+            label="Public playlist order"
+          />
         ) : (
           <p className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
             Publish videos with playlist names to arrange the public playlists.
           </p>
         )}
+        {playlistNamesDirty && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-3">
+            <p className="text-xs text-amber-300">Unsaved playlist order</p>
+            <button
+              type="button"
+              onClick={() => void savePlaylistNames(playlists)}
+              disabled={busyVideoId !== null || discovering}
+              className="min-h-12 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
+            >Save playlist order</button>
+          </div>
+        )}
       </section>
-      <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/30 p-4 sm:p-5">
+      <section className="max-h-[38rem] space-y-4 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/30 p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="text-xl font-bold text-white">Arrange videos within a playlist</h2>
@@ -519,40 +661,32 @@ export default function DirectorVideos() {
           </label>
         </div>
         {playlistVideos.length ? (
-          <ol className="divide-y divide-slate-800">
-            {playlistVideos.map((video, index) => (
-              <li key={video.videoId} className="flex min-w-0 items-center gap-3 py-2 first:pt-0 last:pb-0">
-                <span className="w-8 shrink-0 text-center text-sm tabular-nums text-slate-500">{index + 1}</span>
-                <span className="min-w-0 flex-1 text-sm font-medium text-slate-200">{video.title}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const reordered = [...playlistVideos];
-                    [reordered[index - 1], reordered[index]] = [reordered[index], reordered[index - 1]];
-                    void savePlaylistOrder(selectedPlaylist, reordered.map((item) => item.videoId));
-                  }}
-                  disabled={index === 0 || busyVideoId !== null || discovering}
-                  aria-label={`Move ${video.title} up in ${selectedPlaylist}`}
-                  className="min-h-12 min-w-12 rounded-lg border border-slate-700 text-lg text-slate-200 disabled:opacity-35"
-                >↑</button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const reordered = [...playlistVideos];
-                    [reordered[index], reordered[index + 1]] = [reordered[index + 1], reordered[index]];
-                    void savePlaylistOrder(selectedPlaylist, reordered.map((item) => item.videoId));
-                  }}
-                  disabled={index === playlistVideos.length - 1 || busyVideoId !== null || discovering}
-                  aria-label={`Move ${video.title} down in ${selectedPlaylist}`}
-                  className="min-h-12 min-w-12 rounded-lg border border-slate-700 text-lg text-slate-200 disabled:opacity-35"
-                >↓</button>
-              </li>
-            ))}
-          </ol>
+          <DragReorderList
+            items={playlistVideos}
+            getKey={(video) => video.videoId}
+            getLabel={(video) => video.title}
+            onReorder={(reordered) => setPlaylistVideoDrafts((current) => ({
+              ...current,
+              [selectedPlaylist]: reordered.map((video) => video.videoId),
+            }))}
+            disabled={busyVideoId !== null || discovering}
+            label={`${selectedPlaylist} video order`}
+          />
         ) : (
           <p className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
             Publish videos with playlist names to arrange them here.
           </p>
+        )}
+        {playlistVideosDirty && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-3">
+            <p className="text-xs text-amber-300">Unsaved video order</p>
+            <button
+              type="button"
+              onClick={() => void savePlaylistOrder(selectedPlaylist, playlistVideos.map((video) => video.videoId))}
+              disabled={busyVideoId !== null || discovering}
+              className="min-h-12 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
+            >Save video order</button>
+          </div>
         )}
       </section>
       <div>
