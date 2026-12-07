@@ -1764,10 +1764,26 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   useEffect(() => {
     if (!annotationMode) { setSelection(null); return; }
     let debounce: ReturnType<typeof setTimeout>;
+    let pointerActive = false;
+    let selectionChangedDuringPointer = false;
+    const onPointerDown = () => {
+      pointerActive = true;
+      clearTimeout(debounce);
+    };
+    const onPointerUp = () => {
+      pointerActive = false;
+      if (!selectionChangedDuringPointer) return;
+      selectionChangedDuringPointer = false;
+      detect();
+    };
     const detect = () => {
       // While the popup is visible, ignore selectionchange so typing a note
       // or tapping a color swatch doesn't dismiss the popup.
       if (selectionLockRef.current) return;
+      if (pointerActive) {
+        selectionChangedDuringPointer = true;
+        return;
+      }
       clearTimeout(debounce);
       debounce = setTimeout(() => {
         if (selectionLockRef.current) return;
@@ -1809,8 +1825,14 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
         }
       }, 120); // debounce lets the selection stabilise (important on iOS)
     };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointerup", onPointerUp, true);
+    document.addEventListener("pointercancel", onPointerUp, true);
     document.addEventListener("selectionchange", detect);
     return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointerup", onPointerUp, true);
+      document.removeEventListener("pointercancel", onPointerUp, true);
       document.removeEventListener("selectionchange", detect);
       clearTimeout(debounce);
     };
