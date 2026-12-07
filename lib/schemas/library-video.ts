@@ -7,6 +7,15 @@ export const LibraryVideoSegmentSchema = z.object({
 }).strict();
 
 const VideoPlaylistsSchema = z.array(z.string().trim().min(1).max(60)).max(12).default([]);
+const PlaylistOrdersSchema = z.record(
+  z.string().trim().min(1).max(60),
+  z.array(z.string().regex(/^[A-Za-z0-9_-]{11}$/))
+    .max(500)
+    .refine((videoIds) => new Set(videoIds).size === videoIds.length, "Playlist video order must be unique."),
+).default({});
+const PlaylistNameOrderSchema = z.array(z.string().trim().min(1).max(60))
+  .max(6000)
+  .refine((playlists) => new Set(playlists).size === playlists.length, "Playlist names must be unique.");
 
 export const LibraryVideoSchema = z.object({
   videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
@@ -21,6 +30,8 @@ export const LibraryVideoSchema = z.object({
 export const LibraryVideoCatalogSchema = z.object({
   updatedAt: z.string().datetime(),
   videos: z.array(LibraryVideoSchema).max(500),
+  playlistOrder: PlaylistNameOrderSchema.default([]),
+  playlistOrders: PlaylistOrdersSchema,
 }).strict();
 
 export const LibraryVideoRecordSchema = LibraryVideoSchema.extend({
@@ -56,6 +67,8 @@ export const DirectorVideoSchema = z.object({
 export const DirectorVideoCatalogSchema = z.object({
   updatedAt: z.string().datetime(),
   videos: z.array(DirectorVideoSchema).max(10000),
+  playlistOrder: PlaylistNameOrderSchema.default([]),
+  playlistOrders: PlaylistOrdersSchema,
 }).strict();
 
 export type LibraryVideo = z.infer<typeof LibraryVideoSchema>;

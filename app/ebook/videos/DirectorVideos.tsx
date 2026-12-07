@@ -62,6 +62,7 @@ export default function DirectorVideos() {
   const [newPlaylists, setNewPlaylists] = useState("");
   const [newSermonStart, setNewSermonStart] = useState("");
   const [newSermonEnd, setNewSermonEnd] = useState("");
+  const [playlistOrderSelection, setPlaylistOrderSelection] = useState("");
   const [queueSearch, setQueueSearch] = useState("");
   const [visibleVideoLimit, setVisibleVideoLimit] = useState(50);
   const [previewVideoId, setPreviewVideoId] = useState<string | null>(null);
@@ -238,7 +239,75 @@ export default function DirectorVideos() {
     }
   }
 
+  async function savePlaylistOrder(playlist: string, videoIds: string[]) {
+    setBusyVideoId("__playlist-order__");
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/ebook/videos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reorder-playlist", playlist, videoIds }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw await responseError(response, body);
+      const parsed = z.object({ catalog: DirectorVideoCatalogSchema }).safeParse(body);
+      if (!parsed.success) throw new Error("Playlist update returned an invalid catalog.");
+      setCatalog(parsed.data.catalog);
+      setNotice(`Saved the “${playlist}” playlist order.`);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not save playlist order.");
+    } finally {
+      setBusyVideoId(null);
+    }
+  }
+
+  async function savePlaylistNames(playlistNames: string[]) {
+    setBusyVideoId("__playlist-names__");
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/ebook/videos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reorder-playlists", playlistNames }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw await responseError(response, body);
+      const parsed = z.object({ catalog: DirectorVideoCatalogSchema }).safeParse(body);
+      if (!parsed.success) throw new Error("Playlist update returned an invalid catalog.");
+      setCatalog(parsed.data.catalog);
+      setNotice("Saved the public playlist order.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not save playlist order.");
+    } finally {
+      setBusyVideoId(null);
+    }
+  }
+
   const videos = catalog?.videos ?? [];
+  const publishedVideos = videos.filter((video) => video.status === "published");
+  const availablePlaylists = [...new Set(publishedVideos.flatMap((video) => video.playlists))]
+    .sort((left, right) => left.localeCompare(right));
+  const playlists = [
+    ...(catalog?.playlistOrder ?? []).filter((playlist) => availablePlaylists.includes(playlist)),
+    ...availablePlaylists.filter((playlist) => !(catalog?.playlistOrder ?? []).includes(playlist)),
+  ];
+  const selectedPlaylist = playlists.includes(playlistOrderSelection)
+    ? playlistOrderSelection
+    : playlists[0] ?? "";
+  const playlistOrderIndex = new Map(
+    (catalog?.playlistOrders[selectedPlaylist] ?? []).map((videoId, index) => [videoId, index]),
+  );
+  const playlistVideos = publishedVideos
+    .filter((video) => video.playlists.includes(selectedPlaylist))
+    .sort((left, right) => {
+      const leftIndex = playlistOrderIndex.get(left.videoId);
+      const rightIndex = playlistOrderIndex.get(right.videoId);
+      if (leftIndex === undefined) return rightIndex === undefined ? 0 : 1;
+      if (rightIndex === undefined) return -1;
+      return leftIndex - rightIndex;
+    });
   const matchingVideos = useMemo(() => {
     const needle = queueSearch.trim().toLocaleLowerCase();
     return videos.filter((video) => !needle || video.title.toLocaleLowerCase().includes(needle));
@@ -387,6 +456,105 @@ export default function DirectorVideos() {
 
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-4 text-sm text-rose-200">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-900 bg-emerald-950/30 p-4 text-sm text-emerald-200">{notice}</p>}
+      <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/30 p-4 sm:p-5">
+        <div>
+          <h2 className="text-xl font-bold text-white">Arrange public playlists</h2>
+          <p className="mt-1 text-sm text-slate-400">This controls the playlist order visitors see.</p>
+        </div>
+        {playlists.length ? (
+          <ol className="divide-y divide-slate-800">
+            {playlists.map((playlist, index) => (
+              <li key={playlist} className="flex min-w-0 items-center gap-3 py-2 first:pt-0 last:pb-0">
+                <span className="w-8 shrink-0 text-center text-sm tabular-nums text-slate-500">{index + 1}</span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-slate-200">{playlist}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reordered = [...playlists];
+                    [reordered[index - 1], reordered[index]] = [reordered[index], reordered[index - 1]];
+                    void savePlaylistNames(reordered);
+                  }}
+                  disabled={index === 0 || busyVideoId !== null || discovering}
+                  aria-label={`Move ${playlist} playlist up`}
+                  className="min-h-12 min-w-12 rounded-lg border border-slate-700 text-lg text-slate-200 disabled:opacity-35"
+                >↑</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reordered = [...playlists];
+                    [reordered[index], reordered[index + 1]] = [reordered[index + 1], reordered[index]];
+                    void savePlaylistNames(reordered);
+                  }}
+                  disabled={index === playlists.length - 1 || busyVideoId !== null || discovering}
+                  aria-label={`Move ${playlist} playlist down`}
+                  className="min-h-12 min-w-12 rounded-lg border border-slate-700 text-lg text-slate-200 disabled:opacity-35"
+                >↓</button>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
+            Publish videos with playlist names to arrange the public playlists.
+          </p>
+        )}
+      </section>
+      <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/30 p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-xl font-bold text-white">Arrange videos within a playlist</h2>
+            <p className="mt-1 text-sm text-slate-400">Published videos only</p>
+          </div>
+          <label className="block w-full text-sm font-medium text-slate-300 sm:max-w-sm">
+            Playlist
+            <select
+              value={selectedPlaylist}
+              onChange={(event) => setPlaylistOrderSelection(event.target.value)}
+              disabled={!playlists.length || busyVideoId !== null || discovering}
+              className="mt-2 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-base text-white focus:border-cyan-400 focus:outline-none disabled:opacity-50"
+            >
+              {playlists.length ? playlists.map((playlist) => (
+                <option key={playlist} value={playlist}>{playlist}</option>
+              )) : <option value="">No published playlists</option>}
+            </select>
+          </label>
+        </div>
+        {playlistVideos.length ? (
+          <ol className="divide-y divide-slate-800">
+            {playlistVideos.map((video, index) => (
+              <li key={video.videoId} className="flex min-w-0 items-center gap-3 py-2 first:pt-0 last:pb-0">
+                <span className="w-8 shrink-0 text-center text-sm tabular-nums text-slate-500">{index + 1}</span>
+                <span className="min-w-0 flex-1 text-sm font-medium text-slate-200">{video.title}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reordered = [...playlistVideos];
+                    [reordered[index - 1], reordered[index]] = [reordered[index], reordered[index - 1]];
+                    void savePlaylistOrder(selectedPlaylist, reordered.map((item) => item.videoId));
+                  }}
+                  disabled={index === 0 || busyVideoId !== null || discovering}
+                  aria-label={`Move ${video.title} up in ${selectedPlaylist}`}
+                  className="min-h-12 min-w-12 rounded-lg border border-slate-700 text-lg text-slate-200 disabled:opacity-35"
+                >↑</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reordered = [...playlistVideos];
+                    [reordered[index], reordered[index + 1]] = [reordered[index + 1], reordered[index]];
+                    void savePlaylistOrder(selectedPlaylist, reordered.map((item) => item.videoId));
+                  }}
+                  disabled={index === playlistVideos.length - 1 || busyVideoId !== null || discovering}
+                  aria-label={`Move ${video.title} down in ${selectedPlaylist}`}
+                  className="min-h-12 min-w-12 rounded-lg border border-slate-700 text-lg text-slate-200 disabled:opacity-35"
+                >↓</button>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
+            Publish videos with playlist names to arrange them here.
+          </p>
+        )}
+      </section>
       <div>
         <h2 className="text-xl font-bold text-white">Director queue</h2>
         <p className="mt-1 text-sm text-slate-400">Unapproved fetched entries stay private. Only videos you approve appear in the public PJDL.</p>

@@ -4,7 +4,9 @@ import { LibraryFaqCatalogSchema } from "@/lib/schemas/library-faq";
 
 export async function GET() {
   if (!env.R2_PUBLIC_URL) {
-    return NextResponse.json({ error: "The public FAQ library is not configured." }, { status: 503 });
+    return NextResponse.json({ updatedAt: new Date().toISOString(), faqs: [] }, {
+      headers: { "Cache-Control": "public, max-age=60" },
+    });
   }
   try {
     const response = await fetch(

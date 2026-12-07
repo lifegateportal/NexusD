@@ -17,9 +17,11 @@ const SECTION_OPTIONS = [
   { value: "featuredSermons", label: "Featured Sermons" },
   { value: "featuredShorts", label: "Featured Shorts" },
   { value: "featuredBooks", label: "Featured Books" },
+  { value: "continueReading", label: "Continue Reading" },
   { value: "newReleases", label: "New Releases" },
   { value: "myList", label: "My Reading List" },
   { value: "allBooks", label: "All Books" },
+  { value: "topicCollections", label: "Topic Collections" },
 ] as const;
 
 const COVER_LAYER_OPTIONS = [
@@ -47,6 +49,8 @@ const MAX_COVER_BYTES = 10 * 1024 * 1024;
 const MAX_FEATURED_ITEMS = 8;
 const COVER_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 type LibraryFeatureOptions = Awaited<ReturnType<typeof fetchLibraryFeatureOptions>>;
+type TopicCollection = LibraryBranding["topicCollections"][number];
+type TopicResource = TopicCollection["resources"][number];
 
 function orderedSections(sections: LibraryBranding["sections"]) {
   const indexOf = (value: LibraryBranding["sections"][number]) => {
@@ -59,7 +63,7 @@ function orderedSections(sections: LibraryBranding["sections"]) {
 export default function LibraryAppearanceEditor({ initialBranding }: { initialBranding: LibraryBranding }) {
   const router = useRouter();
   const [branding, setBranding] = useState(initialBranding);
-  const [featureOptions, setFeatureOptions] = useState<LibraryFeatureOptions>({ books: [], videos: [], shorts: [] });
+  const [featureOptions, setFeatureOptions] = useState<LibraryFeatureOptions>({ books: [], videos: [], shorts: [], pastoralAnswers: [] });
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -105,6 +109,7 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
         featuredSermonIds: branding.featuredSermonIds,
         featuredShortSlugs: branding.featuredShortSlugs,
         featuredBookSlugs: branding.featuredBookSlugs,
+        topicCollections: branding.topicCollections,
         sections: branding.sections,
       });
       setBranding(saved);
@@ -192,6 +197,31 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
       ? branding.featuredBookSlugs.filter((item) => item !== slug)
       : [...branding.featuredBookSlugs, slug];
     update("featuredBookSlugs", slugs);
+  }
+
+  function addTopicCollection() {
+    update("topicCollections", [
+      ...branding.topicCollections,
+      { id: `topic-${Date.now()}`, title: "New topic path", description: "", resources: [] },
+    ]);
+  }
+
+  function updateTopicCollection(id: string, patch: Partial<TopicCollection>) {
+    update("topicCollections", branding.topicCollections.map((collection) =>
+      collection.id === id ? { ...collection, ...patch } : collection,
+    ));
+  }
+
+  function toggleTopicResource(id: string, resource: TopicResource) {
+    update("topicCollections", branding.topicCollections.map((collection) => {
+      if (collection.id !== id) return collection;
+      const exists = collection.resources.some((item) => item.kind === resource.kind && item.ref === resource.ref);
+      if (exists) {
+        return { ...collection, resources: collection.resources.filter((item) => item.kind !== resource.kind || item.ref !== resource.ref) };
+      }
+      if (collection.resources.length >= 12) return collection;
+      return { ...collection, resources: [...collection.resources, resource] };
+    }));
   }
 
   function setAccent(value: string) {
@@ -388,6 +418,89 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
                 </div>
               </div>
             )}
+          </fieldset>
+
+          <fieldset className="space-y-3">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <legend className="text-sm font-medium text-slate-300">Topic collections</legend>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">Build guided paths from published books, sermons, and pastoral answers.</p>
+              </div>
+              <button
+                type="button"
+                onClick={addTopicCollection}
+                disabled={branding.topicCollections.length >= 8}
+                className="min-h-12 rounded-xl border border-cyan-800 px-4 text-sm font-semibold text-cyan-200 disabled:opacity-40"
+              >Add topic path</button>
+            </div>
+            {branding.topicCollections.map((collection) => {
+              const resources: Array<{ kind: TopicResource["kind"]; ref: string; label: string }> = [
+                ...featureOptions.books.map((book) => ({ kind: "book" as const, ref: book.slug, label: book.title })),
+                ...featureOptions.videos.map((video) => ({ kind: "video" as const, ref: video.videoId, label: video.title })),
+                ...featureOptions.pastoralAnswers.map((answer) => ({ kind: "pastoralAnswer" as const, ref: answer.id, label: answer.question })),
+              ];
+              return (
+                <div key={collection.id} className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3 sm:p-4">
+                  <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+                    <label className={LABEL_CLASS}>
+                      Path title
+                      <input
+                        className={FIELD_CLASS}
+                        maxLength={80}
+                        value={collection.title}
+                        onChange={(event) => updateTopicCollection(collection.id, { title: event.target.value })}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => update("topicCollections", branding.topicCollections.filter((item) => item.id !== collection.id))}
+                      aria-label={`Remove ${collection.title} topic path`}
+                      className="min-h-12 self-end rounded-xl border border-rose-900 px-4 text-sm font-semibold text-rose-300"
+                    >Remove path</button>
+                  </div>
+                  <label className={LABEL_CLASS}>
+                    Short description
+                    <textarea
+                      className="mt-1 min-h-20 w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-base text-slate-100 outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400"
+                      maxLength={240}
+                      value={collection.description}
+                      onChange={(event) => updateTopicCollection(collection.id, { description: event.target.value })}
+                    />
+                  </label>
+                  <div className="grid gap-3 lg:grid-cols-3">
+                    {([
+                      ["Books", resources.filter((resource) => resource.kind === "book")],
+                      ["Sermons", resources.filter((resource) => resource.kind === "video")],
+                      ["Pastoral answers", resources.filter((resource) => resource.kind === "pastoralAnswer")],
+                    ] as const).map(([label, items]) => (
+                      <fieldset key={label} className="rounded-lg border border-slate-800 p-2">
+                        <legend className="px-1 text-xs font-semibold text-slate-400">{label}</legend>
+                        {items.length ? (
+                          <div className="max-h-48 space-y-1 overflow-y-auto">
+                            {items.map((item) => {
+                              const selected = collection.resources.some((resource) => resource.kind === item.kind && resource.ref === item.ref);
+                              return (
+                                <label key={`${item.kind}:${item.ref}`} className="flex min-h-12 cursor-pointer items-center gap-2 rounded-md px-2 text-xs text-slate-300 hover:bg-slate-900">
+                                  <input
+                                    type="checkbox"
+                                    checked={selected}
+                                    disabled={!selected && collection.resources.length >= 12}
+                                    onChange={() => toggleTopicResource(collection.id, { kind: item.kind, ref: item.ref } as TopicResource)}
+                                    className="h-4 w-4 shrink-0 accent-cyan-400"
+                                  />
+                                  <span className="line-clamp-2">{item.label}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        ) : <p className="px-2 py-3 text-xs text-slate-500">No published items.</p>}
+                      </fieldset>
+                    ))}
+                  </div>
+                  <p className="text-xs text-slate-500">{collection.resources.length} of 12 resources selected</p>
+                </div>
+              );
+            })}
           </fieldset>
 
           <fieldset>

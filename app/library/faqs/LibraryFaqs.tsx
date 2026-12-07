@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { z } from "zod";
 import LibraryYouTubePlayer from "@/app/components/LibraryYouTubePlayer";
@@ -187,6 +187,7 @@ export default function LibraryFaqs() {
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const requestedAnswerId = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -199,7 +200,16 @@ export default function LibraryFaqs() {
         }
         const parsed = LibraryFaqCatalogSchema.safeParse(body);
         if (!parsed.success) throw new Error("The published FAQ catalog has an invalid format.");
-        if (active) setFaqs(parsed.data.faqs);
+        if (active) {
+          setFaqs(parsed.data.faqs);
+          const answerId = new URLSearchParams(window.location.search).get("answer");
+          const requestedAnswer = parsed.data.faqs.find((faq) => faq.id === answerId);
+          if (requestedAnswer) {
+            requestedAnswerId.current = requestedAnswer.id;
+            setQuery(requestedAnswer.question);
+            setSelectedCategory(requestedAnswer.category);
+          }
+        }
       })
       .catch((loadError: unknown) => {
         if (active) setError(loadError instanceof Error ? loadError.message : "Could not load published FAQs.");
@@ -231,6 +241,16 @@ export default function LibraryFaqs() {
       groups.set(faq.category, group);
     }
     return [...groups.entries()].sort(([first], [second]) => first.localeCompare(second));
+  }, [pageFaqs]);
+
+  useEffect(() => {
+    const answerId = requestedAnswerId.current;
+    if (!answerId || !pageFaqs.some((faq) => faq.id === answerId)) return;
+    const item = document.getElementById(`pastoral-answer-${answerId}`);
+    const answer = item?.querySelector<HTMLDetailsElement>(":scope > details");
+    if (answer) answer.open = true;
+    item?.scrollIntoView({ behavior: "smooth", block: "start" });
+    requestedAnswerId.current = null;
   }, [pageFaqs]);
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -303,7 +323,7 @@ export default function LibraryFaqs() {
                 </summary>
                 <ul className="space-y-2 border-t border-slate-800 p-3 sm:p-4 lg:p-5">
                   {categoryFaqs.map((faq) => (
-                    <li key={faq.id} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 sm:p-4 lg:p-5">
+                    <li key={faq.id} id={`pastoral-answer-${faq.id}`} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 sm:p-4 lg:p-5">
                       <details>
                         <summary className="flex min-h-12 cursor-pointer items-center text-base font-semibold leading-snug text-white">
                           {faq.question}

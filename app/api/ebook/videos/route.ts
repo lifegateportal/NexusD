@@ -46,6 +46,15 @@ const ActionSchema = z.discriminatedUnion("action", [
     sermonStartSeconds: z.number().finite().min(0).nullable(),
     sermonEndSeconds: z.number().finite().min(0).nullable(),
   }).strict(),
+  z.object({
+    action: z.literal("reorder-playlist"),
+    playlist: z.string().trim().min(1).max(60),
+    videoIds: z.array(VideoIdSchema).max(500),
+  }).strict(),
+  z.object({
+    action: z.literal("reorder-playlists"),
+    playlistNames: z.array(z.string().trim().min(1).max(60)).max(6000),
+  }).strict(),
   z.object({ action: z.literal("approve"), videoId: VideoIdSchema }).strict(),
   z.object({ action: z.literal("unpublish"), videoId: VideoIdSchema }).strict(),
   z.object({ action: z.literal("delete"), videoId: VideoIdSchema }).strict(),
@@ -102,7 +111,7 @@ async function readPrivateCatalog(): Promise<z.infer<typeof DirectorVideoCatalog
   const raw = await readJsonObject(PRIVATE_CATALOG_KEY);
   if (raw) return DirectorVideoCatalogSchema.parse(raw);
   const oldPublic = await readJsonObject(PUBLISHED_CATALOG_KEY);
-  if (!oldPublic) return { updatedAt: new Date().toISOString(), videos: [] };
+  if (!oldPublic) return { updatedAt: new Date().toISOString(), videos: [], playlistOrder: [], playlistOrders: {} };
   const published = LibraryVideoCatalogSchema.parse(oldPublic);
   return {
     updatedAt: published.updatedAt,
@@ -112,6 +121,8 @@ async function readPrivateCatalog(): Promise<z.infer<typeof DirectorVideoCatalog
       updatedAt: video.addedAt,
       segments: [],
     })),
+    playlistOrder: published.playlistOrder,
+    playlistOrders: published.playlistOrders,
   };
 }
 
@@ -119,13 +130,46 @@ async function readPublishedCatalog(): Promise<z.infer<typeof LibraryVideoCatalo
   const raw = await readJsonObject(PUBLISHED_CATALOG_KEY);
   return raw
     ? LibraryVideoCatalogSchema.parse(raw)
-    : { updatedAt: new Date().toISOString(), videos: [] };
+    : { updatedAt: new Date().toISOString(), videos: [], playlistOrder: [], playlistOrders: {} };
 }
 
-async function savePrivateCatalog(videos: z.infer<typeof DirectorVideoSchema>[]): Promise<z.infer<typeof DirectorVideoCatalogSchema>> {
-  const catalog = DirectorVideoCatalogSchema.parse({ updatedAt: new Date().toISOString(), videos });
+async function savePrivateCatalog(
+  videos: z.infer<typeof DirectorVideoSchema>[],
+  playlistOrders: Record<string, string[]> = {},
+  playlistOrder: string[] = [],
+): Promise<z.infer<typeof DirectorVideoCatalogSchema>> {
+  const catalog = DirectorVideoCatalogSchema.parse({ updatedAt: new Date().toISOString(), videos, playlistOrder, playlistOrders });
   await writeJsonObject(PRIVATE_CATALOG_KEY, catalog);
   return catalog;
+}
+
+function playlistNamesFrom(videos: Array<{ playlists: string[] }>): string[] {
+  return [...new Set(videos.flatMap((video) => video.playlists))];
+}
+
+function normalizePlaylistNames(videos: Array<{ playlists: string[] }>, currentOrder: string[]): string[] {
+  const available = playlistNamesFrom(videos);
+  return [
+    ...currentOrder.filter((playlist) => available.includes(playlist)),
+    ...available.filter((playlist) => !currentOrder.includes(playlist)),
+  ];
+}
+
+function syncPlaylistVideoOrders(
+  videos: Array<{ videoId: string; playlists: string[] }>,
+  currentOrders: Record<string, string[]>,
+  prioritizeVideoId?: string,
+): Record<string, string[]> {
+  return Object.fromEntries(playlistNamesFrom(videos).map((playlist) => {
+    const videoIds = videos.filter((video) => video.playlists.includes(playlist)).map((video) => video.videoId);
+    const available = new Set(videoIds);
+    const saved = (currentOrders[playlist] ?? []).filter((videoId) => available.has(videoId));
+    const ordered = [...saved, ...videoIds.filter((videoId) => !saved.includes(videoId))];
+    const finalOrder = prioritizeVideoId && available.has(prioritizeVideoId)
+      ? [prioritizeVideoId, ...ordered.filter((videoId) => videoId !== prioritizeVideoId)]
+      : ordered;
+    return [playlist, finalOrder];
+  }));
 }
 
 function parseTranscript(transcript: string): z.infer<typeof LibraryVideoSegmentSchema>[] {
@@ -223,7 +267,7 @@ async function discoverChannelVideos(pageToken?: string) {
   if (combined.length > 10000) {
     throw new Error("The Director queue has reached its 10,000-video limit.");
   }
-  const saved = await savePrivateCatalog(combined);
+  const saved = await savePrivateCatalog(combined, catalog.playlistOrders, catalog.playlistOrder);
   return {
     catalog: saved,
     discoveredCount: discovered.length,
@@ -272,6 +316,57 @@ export async function POST(request: NextRequest) {
     if (action.action === "discover") return NextResponse.json(await discoverChannelVideos(action.pageToken));
 
     const catalog = await readPrivateCatalog();
+    if (action.action === "reorder-playlist") {
+      const publishedCatalog = await readPublishedCatalog();
+      const expectedIds = publishedCatalog.videos
+        .filter((video) => video.playlists.includes(action.playlist))
+        .map((video) => video.videoId);
+      const submittedIds = new Set(action.videoIds);
+      if (
+        submittedIds.size !== action.videoIds.length
+        || expectedIds.length !== action.videoIds.length
+        || expectedIds.some((videoId) => !submittedIds.has(videoId))
+      ) {
+        return NextResponse.json({ error: "Playlist order must include every published video in that playlist exactly once." }, { status: 400 });
+      }
+
+      const playlistOrders = { ...catalog.playlistOrders, [action.playlist]: action.videoIds };
+      const updatedPrivateCatalog = await savePrivateCatalog(catalog.videos, playlistOrders, catalog.playlistOrder);
+      const updatedPublicCatalog = LibraryVideoCatalogSchema.parse({
+        ...publishedCatalog,
+        updatedAt: new Date().toISOString(),
+        playlistOrders,
+      });
+      await writeJsonObject(PUBLISHED_CATALOG_KEY, updatedPublicCatalog, true);
+      return NextResponse.json({ catalog: updatedPrivateCatalog });
+    }
+
+    if (action.action === "reorder-playlists") {
+      const publishedCatalog = await readPublishedCatalog();
+      const expected = playlistNamesFrom(publishedCatalog.videos);
+      const submitted = new Set(action.playlistNames);
+      if (
+        submitted.size !== action.playlistNames.length
+        || expected.length !== action.playlistNames.length
+        || expected.some((playlist) => !submitted.has(playlist))
+      ) {
+        return NextResponse.json({ error: "Playlist order must include every published playlist exactly once." }, { status: 400 });
+      }
+
+      const updatedPublicCatalog = LibraryVideoCatalogSchema.parse({
+        ...publishedCatalog,
+        updatedAt: new Date().toISOString(),
+        playlistOrder: action.playlistNames,
+      });
+      await writeJsonObject(PUBLISHED_CATALOG_KEY, updatedPublicCatalog, true);
+      const updatedPrivateCatalog = await savePrivateCatalog(
+        catalog.videos,
+        catalog.playlistOrders,
+        action.playlistNames,
+      );
+      return NextResponse.json({ catalog: updatedPrivateCatalog });
+    }
+
     if (action.action === "add") {
       const videoId = getYoutubeVideoIdFromUrl(action.url);
       if (!videoId) {
@@ -296,7 +391,7 @@ export async function POST(request: NextRequest) {
         segments,
       });
       if (segments.length) await writeJsonObject(`director/videos/${videoId}.json`, video);
-      const updatedCatalog = await savePrivateCatalog([video, ...catalog.videos]);
+      const updatedCatalog = await savePrivateCatalog([video, ...catalog.videos], catalog.playlistOrders, catalog.playlistOrder);
       return NextResponse.json({ catalog: updatedCatalog });
     }
 
@@ -310,6 +405,8 @@ export async function POST(request: NextRequest) {
         sermonEndSeconds: action.sermonEndSeconds ?? undefined,
         updatedAt: new Date().toISOString(),
       });
+      let playlistOrders = catalog.playlistOrders;
+      let playlistOrder = catalog.playlistOrder;
       if (video.status === "published") {
         const publishedRecord = LibraryVideoRecordSchema.parse(
           await readJsonObject(`published/videos/${video.videoId}.json`),
@@ -325,23 +422,29 @@ export async function POST(request: NextRequest) {
         if (!publishedCatalog.videos.some((item) => item.videoId === video.videoId)) {
           throw new Error("The published video is missing from the public catalog.");
         }
+        const updatedPublishedVideos = publishedCatalog.videos.map((item) => item.videoId === video.videoId
+          ? {
+            videoId: updatedRecord.videoId,
+            title: updatedRecord.title,
+            youtubeUrl: updatedRecord.youtubeUrl,
+            addedAt: updatedRecord.addedAt,
+            playlists: updatedRecord.playlists,
+            ...(updatedRecord.sermonStartSeconds !== undefined
+              ? { sermonStartSeconds: updatedRecord.sermonStartSeconds }
+              : {}),
+            ...(updatedRecord.sermonEndSeconds !== undefined
+              ? { sermonEndSeconds: updatedRecord.sermonEndSeconds }
+              : {}),
+          }
+          : item);
+        playlistOrders = syncPlaylistVideoOrders(updatedPublishedVideos, publishedCatalog.playlistOrders);
+        playlistOrder = normalizePlaylistNames(updatedPublishedVideos, publishedCatalog.playlistOrder);
         const updatedPublicCatalog = LibraryVideoCatalogSchema.parse({
+          ...publishedCatalog,
           updatedAt: new Date().toISOString(),
-          videos: publishedCatalog.videos.map((item) => item.videoId === video.videoId
-            ? {
-              videoId: updatedRecord.videoId,
-              title: updatedRecord.title,
-              youtubeUrl: updatedRecord.youtubeUrl,
-              addedAt: updatedRecord.addedAt,
-              playlists: updatedRecord.playlists,
-              ...(updatedRecord.sermonStartSeconds !== undefined
-                ? { sermonStartSeconds: updatedRecord.sermonStartSeconds }
-                : {}),
-              ...(updatedRecord.sermonEndSeconds !== undefined
-                ? { sermonEndSeconds: updatedRecord.sermonEndSeconds }
-                : {}),
-            }
-            : item),
+          videos: updatedPublishedVideos,
+          playlistOrder,
+          playlistOrders,
         });
         await writeJsonObject(PUBLISHED_CATALOG_KEY, updatedPublicCatalog, true);
       } else {
@@ -351,7 +454,7 @@ export async function POST(request: NextRequest) {
       }
       const updatedCatalog = await savePrivateCatalog(catalog.videos.map((item) =>
         item.videoId === video.videoId ? updatedVideo : item,
-      ));
+      ), playlistOrders, playlistOrder);
       return NextResponse.json({ catalog: updatedCatalog });
     }
 
@@ -371,7 +474,7 @@ export async function POST(request: NextRequest) {
       await writeJsonObject(`director/videos/${video.videoId}.json`, updatedVideo);
       const updatedCatalog = await savePrivateCatalog(catalog.videos.map((item) =>
         item.videoId === video.videoId ? updatedVideo : item,
-      ));
+      ), catalog.playlistOrders, catalog.playlistOrder);
       return NextResponse.json({ catalog: updatedCatalog });
     }
 
@@ -409,22 +512,32 @@ export async function POST(request: NextRequest) {
       ) {
         return NextResponse.json({ error: "The public video library has reached its 500-video limit." }, { status: 409 });
       }
+      const updatedPublishedVideos = [{
+        videoId: publishedRecord.videoId,
+        title: publishedRecord.title,
+        youtubeUrl: publishedRecord.youtubeUrl,
+        addedAt: publishedRecord.addedAt,
+        playlists: publishedRecord.playlists,
+        ...(publishedRecord.sermonStartSeconds !== undefined
+          ? { sermonStartSeconds: publishedRecord.sermonStartSeconds }
+          : {}),
+        ...(publishedRecord.sermonEndSeconds !== undefined
+          ? { sermonEndSeconds: publishedRecord.sermonEndSeconds }
+          : {}),
+      }, ...publishedCatalog.videos.filter((item) => item.videoId !== video.videoId)];
+      const playlistOrders = syncPlaylistVideoOrders(
+        updatedPublishedVideos,
+        publishedCatalog.playlistOrders,
+        video.videoId,
+      );
+      const playlistOrder = normalizePlaylistNames(updatedPublishedVideos, publishedCatalog.playlistOrder);
       await writeJsonObject(`published/videos/${video.videoId}.json`, publishedRecord, true);
       const updatedPublicCatalog = LibraryVideoCatalogSchema.parse({
+        ...publishedCatalog,
         updatedAt: new Date().toISOString(),
-        videos: [{
-          videoId: publishedRecord.videoId,
-          title: publishedRecord.title,
-          youtubeUrl: publishedRecord.youtubeUrl,
-          addedAt: publishedRecord.addedAt,
-          playlists: publishedRecord.playlists,
-          ...(publishedRecord.sermonStartSeconds !== undefined
-            ? { sermonStartSeconds: publishedRecord.sermonStartSeconds }
-            : {}),
-          ...(publishedRecord.sermonEndSeconds !== undefined
-            ? { sermonEndSeconds: publishedRecord.sermonEndSeconds }
-            : {}),
-        }, ...publishedCatalog.videos.filter((item) => item.videoId !== video.videoId)],
+        playlistOrder,
+        playlistOrders,
+        videos: updatedPublishedVideos,
       });
       await writeJsonObject(PUBLISHED_CATALOG_KEY, updatedPublicCatalog, true);
       const approved = DirectorVideoSchema.parse({
@@ -435,7 +548,7 @@ export async function POST(request: NextRequest) {
       });
       const updatedPrivateCatalog = await savePrivateCatalog(catalog.videos.map((item) =>
         item.videoId === video.videoId ? approved : item,
-      ));
+      ), playlistOrders, playlistOrder);
       return NextResponse.json({ catalog: updatedPrivateCatalog });
     }
 
@@ -445,10 +558,16 @@ export async function POST(request: NextRequest) {
       const transcript = publishedRecord
         ? LibraryVideoRecordSchema.parse(publishedRecord).segments
         : video.segments;
+      const updatedPublishedVideos = publishedCatalog.videos
+        .filter((item) => item.videoId !== video.videoId);
+      const playlistOrders = syncPlaylistVideoOrders(updatedPublishedVideos, publishedCatalog.playlistOrders);
+      const playlistOrder = normalizePlaylistNames(updatedPublishedVideos, publishedCatalog.playlistOrder);
       const updatedPublicCatalog = LibraryVideoCatalogSchema.parse({
+        ...publishedCatalog,
         updatedAt: new Date().toISOString(),
-        videos: publishedCatalog.videos
-          .filter((item) => item.videoId !== video.videoId),
+        videos: updatedPublishedVideos,
+        playlistOrder,
+        playlistOrders,
       });
       await writeJsonObject(PUBLISHED_CATALOG_KEY, updatedPublicCatalog, true);
       await deleteObject(`published/videos/${video.videoId}.json`);
@@ -461,7 +580,7 @@ export async function POST(request: NextRequest) {
       await writeJsonObject(`director/videos/${video.videoId}.json`, draft);
       const updatedPrivateCatalog = await savePrivateCatalog(catalog.videos.map((item) =>
         item.videoId === video.videoId ? draft : item,
-      ));
+      ), playlistOrders, playlistOrder);
       return NextResponse.json({ catalog: updatedPrivateCatalog });
     }
 
@@ -469,7 +588,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unpublish this video before deleting its Director record." }, { status: 409 });
     }
     await deleteObject(`director/videos/${video.videoId}.json`);
-    const updatedCatalog = await savePrivateCatalog(catalog.videos.filter((item) => item.videoId !== video.videoId));
+    const updatedCatalog = await savePrivateCatalog(
+      catalog.videos.filter((item) => item.videoId !== video.videoId),
+      catalog.playlistOrders,
+      catalog.playlistOrder,
+    );
     return NextResponse.json({ catalog: updatedCatalog });
   } catch (error) {
     if (error instanceof TranscriptInputError) {

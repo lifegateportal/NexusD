@@ -21,6 +21,8 @@ function parsePlaybackTime(value: string | null): number | undefined {
 
 export default function LibraryVideoManager() {
   const [videos, setVideos] = useState<Video[]>([]);
+  const [playlistNameOrder, setPlaylistNameOrder] = useState<string[]>([]);
+  const [playlistOrders, setPlaylistOrders] = useState<Record<string, string[]>>({});
   const [activePlayback, setActivePlayback] = useState<PlaybackRequest | null>(null);
   const [query, setQuery] = useState("");
   const [selectedPlaylist, setSelectedPlaylist] = useState("");
@@ -42,6 +44,8 @@ export default function LibraryVideoManager() {
         if (!parsed.success) throw new Error("The video catalog has an invalid format.");
         if (active) {
           setVideos(parsed.data.videos);
+          setPlaylistNameOrder(parsed.data.playlistOrder);
+          setPlaylistOrders(parsed.data.playlistOrders);
           const requestedVideoId = new URLSearchParams(window.location.search).get("video");
           const requestedVideo = parsed.data.videos.find((video) => video.videoId === requestedVideoId);
           if (requestedVideo && isSermonClip(requestedVideo)) {
@@ -80,16 +84,34 @@ export default function LibraryVideoManager() {
   }, [activePlayback, loading]);
 
   const playlists = useMemo(
-    () => [...new Set(videos.flatMap((video) => video.playlists))].sort((a, b) => a.localeCompare(b)),
-    [videos],
+    () => {
+      const available = [...new Set(videos.flatMap((video) => video.playlists))]
+        .sort((left, right) => left.localeCompare(right));
+      return [
+        ...playlistNameOrder.filter((playlist) => available.includes(playlist)),
+        ...available.filter((playlist) => !playlistNameOrder.includes(playlist)),
+      ];
+    },
+    [videos, playlistNameOrder],
   );
   const filteredVideos = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    return videos.filter((video) =>
+    const matches = videos.filter((video) =>
       (!needle || video.title.toLocaleLowerCase().includes(needle))
       && (!selectedPlaylist || video.playlists.includes(selectedPlaylist)),
     );
-  }, [query, selectedPlaylist, videos]);
+    if (!selectedPlaylist) return matches;
+    const orderIndex = new Map(
+      (playlistOrders[selectedPlaylist] ?? []).map((videoId, index) => [videoId, index]),
+    );
+    return matches.sort((left, right) => {
+      const leftIndex = orderIndex.get(left.videoId);
+      const rightIndex = orderIndex.get(right.videoId);
+      if (leftIndex === undefined) return rightIndex === undefined ? 0 : 1;
+      if (rightIndex === undefined) return -1;
+      return leftIndex - rightIndex;
+    });
+  }, [query, selectedPlaylist, videos, playlistOrders]);
 
   return (
     <div className="space-y-6 pb-20 lg:pb-0">

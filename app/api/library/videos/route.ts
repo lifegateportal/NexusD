@@ -5,7 +5,7 @@ import { isSermonClip, LibraryVideoCatalogSchema } from "@/lib/schemas/library-v
 export const runtime = "nodejs";
 
 export async function GET() {
-  const emptyCatalog = { updatedAt: new Date().toISOString(), videos: [] };
+  const emptyCatalog = { updatedAt: new Date().toISOString(), videos: [], playlistOrder: [], playlistOrders: {} };
   if (!env.R2_PUBLIC_URL) return NextResponse.json(emptyCatalog);
 
   try {

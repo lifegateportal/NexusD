@@ -53,8 +53,6 @@ export default function MyListPanel({ colorMode }: { colorMode: "dark" | "light"
     setList(getReadingList());
   }
 
-  if (list.length === 0 && !open) return null;
-
   return (
     <section className={`border-b py-8 ${light ? "border-slate-200" : "border-slate-800/50"}`}>
       {/* Header row */}

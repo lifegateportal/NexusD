@@ -1,7 +1,9 @@
 import Link from "next/link";
 import LibraryHero from "./LibraryHero";
 import LibraryNav from "./LibraryNav";
-import { LibraryBookCard } from "./LibraryGrid";
+import LibraryGrid, { LibraryBookCard } from "./LibraryGrid";
+import MyListPanel from "./MyListPanel";
+import ContinueReadingSection from "./ContinueReadingSection";
 import { readLibraryBranding } from "@/lib/library-branding-store";
 import { readLibraryWelcomeContent } from "@/lib/library-welcome-content";
 import type { LibraryVideo } from "@/lib/schemas/library-video";
@@ -9,6 +11,12 @@ import type { LibraryBranding } from "@/lib/schemas/library-branding";
 import type { PublishedBookEntry } from "@/lib/schemas/published-book";
 
 type PublicShort = Awaited<ReturnType<typeof readLibraryWelcomeContent>>["shorts"][number];
+type PublicPastoralAnswer = Awaited<ReturnType<typeof readLibraryWelcomeContent>>["pastoralAnswers"][number];
+type TopicResource =
+  | { kind: "book"; item: PublishedBookEntry }
+  | { kind: "video"; item: LibraryVideo }
+  | { kind: "pastoralAnswer"; item: PublicPastoralAnswer };
+type ResolvedTopicCollection = Omit<LibraryBranding["topicCollections"][number], "resources"> & { resources: TopicResource[] };
 
 const ACCENT_TEXT: Record<LibraryBranding["accentColor"], string> = {
   amber: "text-amber-400",
@@ -50,6 +58,41 @@ function chooseBooks(books: PublishedBookEntry[], slugs: string[]) {
     const book = bySlug.get(slug);
     return book ? [book] : [];
   });
+}
+
+function chooseNewReleases(books: PublishedBookEntry[]) {
+  return [...books]
+    .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
+    .slice(0, 8);
+}
+
+function resolveTopicCollections(
+  collections: LibraryBranding["topicCollections"],
+  books: PublishedBookEntry[],
+  videos: LibraryVideo[],
+  pastoralAnswers: PublicPastoralAnswer[],
+): ResolvedTopicCollection[] {
+  const booksBySlug = new Map(books.map((book) => [book.slug, book]));
+  const videosById = new Map(videos.map((video) => [video.videoId, video]));
+  const answersById = new Map(pastoralAnswers.map((answer) => [answer.id, answer]));
+  return collections.map((collection) => {
+    const resources: TopicResource[] = [];
+    for (const resource of collection.resources) {
+      if (resource.kind === "book") {
+        const item = booksBySlug.get(resource.ref);
+        if (item) resources.push({ kind: "book", item });
+        continue;
+      }
+      if (resource.kind === "video") {
+        const item = videosById.get(resource.ref);
+        if (item) resources.push({ kind: "video", item });
+        continue;
+      }
+      const item = answersById.get(resource.ref);
+      if (item) resources.push({ kind: "pastoralAnswer", item });
+    }
+    return { ...collection, resources };
+  }).filter((collection) => collection.resources.length > 0);
 }
 
 function SermonCard({ video, light, accentColor }: { video: LibraryVideo; light: boolean; accentColor: LibraryBranding["accentColor"] }) {
@@ -103,15 +146,49 @@ function ShortCard({ short, light, accentColor }: { short: PublicShort; light: b
   );
 }
 
+function TopicResourceCard({
+  resource,
+  branding,
+}: {
+  resource: TopicResource;
+  branding: LibraryBranding;
+}) {
+  const light = branding.colorMode === "light";
+  if (resource.kind === "book") {
+    return (
+      <div className="w-[54vw] max-w-[220px] shrink-0 snap-start">
+        <LibraryBookCard book={resource.item} colorMode={branding.colorMode} accentColor={branding.accentColor} />
+      </div>
+    );
+  }
+  if (resource.kind === "video") {
+    return <SermonCard video={resource.item} light={light} accentColor={branding.accentColor} />;
+  }
+  return (
+    <Link
+      href={`/library/faqs?answer=${encodeURIComponent(resource.item.id)}`}
+      className={`flex w-[78vw] max-w-[320px] shrink-0 snap-start flex-col justify-between rounded-xl border p-4 ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
+    >
+      <span>
+        <span className={`text-xs font-semibold ${ACCENT_TEXT[branding.accentColor]}`}>Pastoral answer</span>
+        <span className={`mt-2 block line-clamp-3 text-base font-semibold leading-snug ${light ? "text-slate-900" : "text-slate-100"}`}>{resource.item.question}</span>
+      </span>
+      <span className={`mt-4 text-xs ${light ? "text-slate-600" : "text-slate-400"}`}>{resource.item.category}</span>
+    </Link>
+  );
+}
+
 export default async function LibraryWelcomePage() {
   const [branding, content] = await Promise.all([
     readLibraryBranding(),
     readLibraryWelcomeContent(),
   ]);
   const light = branding.colorMode === "light";
-  const books = chooseBooks(content.books, branding.featuredBookSlugs);
+  const featuredBooks = chooseBooks(content.books, branding.featuredBookSlugs);
+  const newReleases = chooseNewReleases(content.books);
   const sermons = chooseSermons(content.sermons, branding.featuredSermonIds);
   const shorts = chooseShorts(content.shorts, branding.featuredShortSlugs);
+  const topicCollections = resolveTopicCollections(branding.topicCollections, content.books, content.sermons, content.pastoralAnswers);
 
   return (
     <main data-pjdl-mode={branding.colorMode} style={{ colorScheme: branding.colorMode }} className={`min-h-dvh pb-20 lg:pl-64 lg:pb-0 ${light ? "bg-slate-50 text-slate-900" : "bg-slate-950 text-slate-100"}`}>
@@ -127,11 +204,12 @@ export default async function LibraryWelcomePage() {
 
       <div className="mx-auto max-w-6xl px-5">
         {branding.sections
-          .filter((section) => (
-            section === "featuredSermons"
-            || section === "featuredShorts"
-            || (section === "featuredBooks" && books.length > 0)
-          ))
+          .filter((section) => {
+            if (section === "featuredSermons" || section === "featuredShorts" || section === "myList") return true;
+            if (section === "featuredBooks") return featuredBooks.length > 0;
+            if (section === "continueReading" || section === "newReleases" || section === "allBooks") return content.books.length > 0;
+            return topicCollections.length > 0;
+          })
           .map((section) => (
             <section key={section} className="border-t border-slate-800/60 py-8 first:border-t-0 lg:py-10">
             {section === "featuredSermons" && (
@@ -180,13 +258,73 @@ export default async function LibraryWelcomePage() {
                   <Link href="/library/books" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>Browse all books</Link>
                 </div>
                 <div role="region" aria-label="Featured books" tabIndex={0} className={FEATURED_ROW_CLASS}>
-                  {books.map((book) => (
+                  {featuredBooks.map((book) => (
                     <div key={book.slug} className="w-[54vw] max-w-[220px] shrink-0 snap-start">
                       <LibraryBookCard
                         book={book}
                         colorMode={branding.colorMode}
                         accentColor={branding.accentColor}
                       />
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {section === "continueReading" && (
+              <ContinueReadingSection books={content.books} light={light} />
+            )}
+            {section === "newReleases" && (
+              <>
+                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className={`text-xs font-bold uppercase tracking-[0.2em] ${ACCENT_TEXT[branding.accentColor]}`}>Recently published</p>
+                    <h2 className={`mt-2 text-xl font-bold sm:text-2xl ${light ? "text-slate-950" : "text-white"}`}>New releases</h2>
+                  </div>
+                  <Link href="/library/books" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>All books</Link>
+                </div>
+                <div role="region" aria-label="New book releases" tabIndex={0} className={FEATURED_ROW_CLASS}>
+                  {newReleases.map((book) => (
+                    <div key={book.slug} className="w-[54vw] max-w-[220px] shrink-0 snap-start">
+                      <LibraryBookCard book={book} colorMode={branding.colorMode} accentColor={branding.accentColor} />
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {section === "myList" && <MyListPanel colorMode={branding.colorMode} />}
+            {section === "allBooks" && (
+              <>
+                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className={`text-xs font-bold uppercase tracking-[0.2em] ${ACCENT_TEXT[branding.accentColor]}`}>The collection</p>
+                    <h2 className={`mt-2 text-xl font-bold sm:text-2xl ${light ? "text-slate-950" : "text-white"}`}>All books</h2>
+                  </div>
+                  <Link href="/library/books" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>Open book catalog</Link>
+                </div>
+                <LibraryGrid books={content.books} colorMode={branding.colorMode} accentColor={branding.accentColor} />
+              </>
+            )}
+            {section === "topicCollections" && topicCollections.length > 0 && (
+              <>
+                <div className="mb-6">
+                  <p className={`text-xs font-bold uppercase tracking-[0.2em] ${ACCENT_TEXT[branding.accentColor]}`}>Curated pathways</p>
+                  <h2 className={`mt-2 text-xl font-bold sm:text-2xl ${light ? "text-slate-950" : "text-white"}`}>Explore by topic</h2>
+                </div>
+                <div className="space-y-8">
+                  {topicCollections.map((collection) => (
+                    <div key={collection.id}>
+                      <h3 className={`text-lg font-bold ${light ? "text-slate-950" : "text-white"}`}>{collection.title}</h3>
+                      {collection.description && <p className={`mt-1 max-w-3xl text-sm ${light ? "text-slate-600" : "text-slate-400"}`}>{collection.description}</p>}
+                      <div role="region" aria-label={`${collection.title} resources`} tabIndex={0} className={`${FEATURED_ROW_CLASS} mt-4`}>
+                        {collection.resources.map((resource) => {
+                          const ref = resource.kind === "book"
+                            ? resource.item.slug
+                            : resource.kind === "video"
+                              ? resource.item.videoId
+                              : resource.item.id;
+                          return <TopicResourceCard key={`${resource.kind}:${ref}`} resource={resource} branding={branding} />;
+                        })}
+                      </div>
                     </div>
                   ))}
                 </div>

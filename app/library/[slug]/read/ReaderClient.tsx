@@ -1269,6 +1269,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   const selectionLockRef   = useRef(false);
   const pageCountMeasuredRef = useRef(false);
   const lastLocatedPageRevisionRef = useRef(-1);
+  const restoreScrollPercentageRef = useRef<number | null>(null);
 
   // Touch / swipe tracking
   const touchStartX     = useRef(0);
@@ -1347,6 +1348,10 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
       if (goToLastPageRef.current) {
         goToLastPageRef.current = false;
         setPageIndex(pages - 1);
+      } else if (restoreScrollPercentageRef.current !== null) {
+        const scrollPercentage = restoreScrollPercentageRef.current;
+        restoreScrollPercentageRef.current = null;
+        setPageIndex(Math.round(scrollPercentage * (pages - 1)));
       } else {
         setPageIndex(0);
       }
@@ -1706,7 +1711,12 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
     setSettings(saved);
     if (initialChapter === undefined && !initialFind) {
       const pos = getReadingPosition(slug);
-      if (pos) setChapterIndex(Math.min(pos.chapterIndex, totalSections - 1));
+      if (pos) {
+        restoreScrollPercentageRef.current = Number.isFinite(pos.scrollPercentage)
+          ? Math.min(1, Math.max(0, pos.scrollPercentage))
+          : 0;
+        setChapterIndex(Math.min(pos.chapterIndex, totalSections - 1));
+      }
     }
   }, [slug, totalSections, initialChapter, initialFind]);
 

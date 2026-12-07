@@ -7,6 +7,7 @@ import {
 import {
   PublicShortCatalogSchema,
 } from "@/lib/schemas/video-short";
+import { LibraryFaqCatalogSchema } from "@/lib/schemas/library-faq";
 import {
   PublishedCatalogSchema,
   type PublishedBookEntry,
@@ -33,21 +34,32 @@ export async function readLibraryWelcomeContent(): Promise<{
   books: PublishedBookEntry[];
   sermons: LibraryVideo[];
   shorts: z.infer<typeof PublicShortCatalogSchema>["shorts"];
+  pastoralAnswers: z.infer<typeof LibraryFaqCatalogSchema>["faqs"];
 }> {
-  const [books, videos, shorts] = await Promise.all([
+  const [books, videos, shorts, pastoralAnswers] = await Promise.all([
     readPublishedBooks(),
     fetchPublicCatalog(
       "published/videos/index.json",
       LibraryVideoCatalogSchema,
-      { updatedAt: new Date().toISOString(), videos: [] },
+      { updatedAt: new Date().toISOString(), videos: [], playlistOrder: [], playlistOrders: {} },
     ),
     fetchPublicCatalog(
       "published/shorts/index.json",
       PublicShortCatalogSchema,
       { updatedAt: new Date().toISOString(), shorts: [] },
     ),
+    fetchPublicCatalog(
+      "published/pastoral-qa/index.json",
+      LibraryFaqCatalogSchema,
+      { updatedAt: new Date().toISOString(), faqs: [] },
+    ),
   ]);
-  return { books, sermons: videos.videos.filter(isSermonClip), shorts: shorts.shorts };
+  return {
+    books,
+    sermons: videos.videos.filter(isSermonClip),
+    shorts: shorts.shorts,
+    pastoralAnswers: pastoralAnswers.faqs,
+  };
 }
 
 export async function readPublishedBooks(): Promise<PublishedBookEntry[]> {
