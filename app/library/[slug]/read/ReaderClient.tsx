@@ -1584,11 +1584,11 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   }, [audioOpen, currentAudioChapter]);
 
   const handleWordTap = useCallback((paraKey: string, wordIndex: number) => {
+    if (!audioOpen) return;
     const segments = paraWordMapRef.current[paraKey] ?? [];
     const target = segments.find((entry) => wordIndex >= entry.startWord && wordIndex < entry.endWord) ?? segments[segments.length - 1];
     if (!target) return;
     const localWordIndex = Math.max(0, wordIndex - target.startWord);
-    setAudioOpen(true);
     if (chapterAudioUrl) {
       seekTokenRef.current += 1;
       setRecordedSeekRequest({ token: seekTokenRef.current, segIdx: target.segIdx, wordIdx: localWordIndex });
@@ -1599,7 +1599,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
     } else {
       audioSeekTo(target.segIdx);
     }
-  }, [audioSeekTo, audioSeekToWord, chapterAudioUrl]);
+  }, [audioOpen, audioSeekTo, audioSeekToWord, chapterAudioUrl]);
 
   const handleRecordedWordPositionChange = useCallback((
     position: { paraKey: string; wordIndex: number } | null,
