@@ -110,7 +110,7 @@ function BionicText({
                 onWordTap(paraKey, clickedIndex);
               } : undefined}
               data-word-index={paraKey ? wordIndexOffset + wordIndex : undefined}
-              style={{ cursor: onWordTap ? "pointer" : undefined, touchAction: "manipulation" }}
+              style={{ cursor: onWordTap ? "pointer" : undefined, touchAction: onWordTap ? "manipulation" : undefined }}
             >
             <strong style={{ fontWeight: 750 }}>{clean.slice(0, boldLen)}</strong>
             <span style={{ fontWeight: 400, opacity: 0.8 }}>{clean.slice(boldLen)}</span>
@@ -158,7 +158,7 @@ function InlineText({
                 onWordTap(paraKey, clickedIndex);
               } : undefined}
               data-word-index={paraKey ? wordOffset + wordIndex : undefined}
-              style={{ cursor: onWordTap ? "pointer" : undefined, touchAction: "manipulation" }}
+              style={{ cursor: onWordTap ? "pointer" : undefined, touchAction: onWordTap ? "manipulation" : undefined }}
             >
               {word}
             </span>
@@ -1229,6 +1229,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   const [recordedSeekRequest, setRecordedSeekRequest] = useState<{ token: number; segIdx: number; wordIdx: number } | null>(null);
   const [annoPanelOpen,  setAnnoPanelOpen]  = useState(false);
   const [selection,      setSelection]      = useState<{ text: string; rect: DOMRect } | null>(null);
+  const [selectionPopupOpen, setSelectionPopupOpen] = useState(false);
   const [annoColor,      setAnnoColor]      = useState<AnnotationColor>("amber");
   const [annoNote,       setAnnoNote]       = useState("");
 
@@ -1759,10 +1760,14 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
 
   // ── Annotation text-selection detection ─────────────────────────────────────
   // Keep the lock ref in sync with selection state (runs on every render, no effect needed)
-  selectionLockRef.current = selection !== null;
+  selectionLockRef.current = selectionPopupOpen;
 
   useEffect(() => {
-    if (!annotationMode) { setSelection(null); return; }
+    if (!annotationMode) {
+      setSelection(null);
+      setSelectionPopupOpen(false);
+      return;
+    }
     let debounce: ReturnType<typeof setTimeout>;
     let pointerActive = false;
     let selectionChangedDuringPointer = false;
@@ -1795,28 +1800,6 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
           try {
             const range   = sel!.getRangeAt(0);
             const rect    = range.getBoundingClientRect();
-            const cBounds = containerRef.current?.getBoundingClientRect();
-            const pageH   = cBounds?.height ?? window.innerHeight;
-
-            // Reject if the selection rect bleeds outside the visible viewport
-            // width (selection jumped into a hidden next-page CSS column).
-            if (cBounds && rect.right > cBounds.right + 24) {
-              sel!.removeAllRanges();
-              return;
-            }
-            // Reject if the selection is taller than 35% of the page height.
-            // iOS "whole page" grabs produce a tall bounding rect even when
-            // the selected text is short — this catches that case reliably.
-            if (rect.height > pageH * 0.35) {
-              sel!.removeAllRanges();
-              return;
-            }
-            // Reject if getClientRects() returns more than 8 line fragments —
-            // a normal sentence spans 1-4 lines; whole-page grabs span many more.
-            if (range.getClientRects().length > 8) {
-              sel!.removeAllRanges();
-              return;
-            }
             setSelection({ text, rect });
           } catch { /* range detached — ignore */ }
         } else {
@@ -1839,14 +1822,12 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   }, [annotationMode]);
 
   // ── Dismiss the iOS native "Copy / Look Up / Translate" callout ───────────
-  // As soon as our custom popup opens (selection goes null → non-null), clear the
-  // browser selection. At this point selectionLockRef.current is already true, so
-  // the resulting selectionchange event returns early without closing the popup.
+  // Clear the browser range only after the user confirms the complete selection.
   useEffect(() => {
-    if (selection !== null) {
+    if (selectionPopupOpen) {
       window.getSelection()?.removeAllRanges();
     }
-  }, [selection]);
+  }, [selectionPopupOpen]);
 
   // ── Page navigation — crossfade (no sliding body) ─────────────────────────
   // Phase 1: fade content out (160ms)
@@ -2070,6 +2051,24 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
               <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
+          {annotationMode && selection && !selectionPopupOpen && (
+            <button
+              type="button"
+              onClick={() => setSelectionPopupOpen(true)}
+              aria-label="Highlight selected text"
+              title="Highlight selected text"
+              style={{
+                minHeight: "3rem", minWidth: "3rem", display: "flex",
+                alignItems: "center", justifyContent: "center",
+                color: theme.accent, background: `${theme.accent}1a`,
+                border: `1px solid ${theme.accent}66`, cursor: "pointer", borderRadius: "0.5rem",
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} style={{ width: "1rem", height: "1rem" }}>
+                <path d="m9 11 4 4M5 19l4-4m0 0 8-8 3 3-8 8m-3-3-3-3 3-3 3 3" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
           {/* Audio reader */}
           <button
             onClick={() => setAudioOpen((v) => !v)}
@@ -2113,6 +2112,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
           flex: 1, overflow: "hidden", position: "relative",
           // Annotation mode: allow text selection; reading mode: fully locked
           userSelect:  annotationMode ? "text" : "none",
+          WebkitUserSelect: annotationMode ? "text" : "none",
           touchAction: annotationMode ? "auto" : "none",
         }}
         onClick={onAreaClick}
@@ -2189,6 +2189,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
               WebkitBoxDecorationBreak: "clone",
               // Text cursor in annotation mode signals to the user they can select
               userSelect: annotationMode ? "text" : "none",
+              WebkitUserSelect: annotationMode ? "text" : "none",
               cursor:     annotationMode ? "text" : "default",
             } as React.CSSProperties}
           >
@@ -2212,7 +2213,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
                 fontSize={fontSize}
                 lineHeight={lineHeight}
                 annotations={annotations}
-                onWordTap={handleWordTap}
+                onWordTap={audioOpen && !annotationMode ? handleWordTap : undefined}
                 audioParaKey={audioOpen ? audioParaKey : null}
                 audioOpen={audioOpen}
               />
@@ -2235,7 +2236,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
                 fontSize={fontSize}
                 lineHeight={lineHeight}
                 annotations={annotations}
-                onWordTap={handleWordTap}
+                onWordTap={audioOpen && !annotationMode ? handleWordTap : undefined}
                 audioParaKey={audioOpen ? audioParaKey : null}
                 audioOpen={audioOpen}
                 bionicMode={settings.bionicMode}
@@ -2382,7 +2383,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
 
 
       {/* ── Selection popup ── */}
-      {annotationMode && selection && (
+      {annotationMode && selectionPopupOpen && selection && (
         <>
           {/* Full-screen backdrop: pointer down anywhere outside the popup cancels it */}
           <div
@@ -2390,6 +2391,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
             onPointerDown={(e) => {
               e.stopPropagation();
               setSelection(null);
+              setSelectionPopupOpen(false);
               setAnnoNote("");
               window.getSelection()?.removeAllRanges();
             }}
@@ -2413,11 +2415,13 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
               });
               reloadAnnotations();
               setSelection(null);
+              setSelectionPopupOpen(false);
               setAnnoNote("");
               window.getSelection()?.removeAllRanges();
             }}
             onCancel={() => {
               setSelection(null);
+              setSelectionPopupOpen(false);
               setAnnoNote("");
               window.getSelection()?.removeAllRanges();
             }}
