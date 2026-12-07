@@ -26,7 +26,7 @@ const ACCENT_TEXT: Record<LibraryBranding["accentColor"], string> = {
   violet: "text-violet-400",
 };
 
-const FEATURED_ROW_CLASS = "flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-3 [scrollbar-width:thin] touch-pan-x";
+const FEATURED_ROW_CLASS = "flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-3 [scrollbar-width:thin]";
 
 function chooseSermons(videos: LibraryVideo[], ids: string[]) {
   if (ids.length) {
