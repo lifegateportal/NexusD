@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import type { ChapterDraft } from "@/lib/schemas/ebook";
 import {
   getAudioPins, addAudioPin, removeAudioPin,
@@ -14,12 +14,57 @@ import {
   type SegmentType,
   type AudioChapterMeta,
 } from "@/lib/audio-player-context";
+import { synthesizeReaderChunk, type ReaderAudioSource } from "@/lib/voice-reader-client";
 
 // Re-export types so existing imports in ReaderClient don't break
 export type { Segment, SegmentType };
 
 // AudioState is used by the UI render below
 type AudioState = "idle" | "playing" | "paused";
+
+type VoiceReadChunk = {
+  text: string;
+  paraKey: string;
+  startWord: number;
+  wordCount: number;
+  segmentIndexes: number[];
+  segmentWordOffsets: Record<number, number>;
+};
+
+function buildVoiceReadChunks(segments: Segment[]): VoiceReadChunk[] {
+  const chunks: VoiceReadChunk[] = [];
+  const wordOffsets = new Map<string, number>();
+
+  segments.forEach((segment, segmentIndex) => {
+    const wordCount = segment.text.split(/\s+/).filter(Boolean).length;
+    const startWord = wordOffsets.get(segment.paraKey) ?? 0;
+    const currentChunk = chunks[chunks.length - 1];
+
+    if (
+      currentChunk &&
+      currentChunk.paraKey === segment.paraKey &&
+      currentChunk.text.length + segment.text.length + 1 <= 900
+    ) {
+      currentChunk.segmentWordOffsets[segmentIndex] = currentChunk.wordCount;
+      currentChunk.segmentIndexes.push(segmentIndex);
+      currentChunk.text = `${currentChunk.text} ${segment.text}`;
+      currentChunk.wordCount += wordCount;
+    } else {
+      chunks.push({
+        text: segment.text,
+        paraKey: segment.paraKey,
+        startWord,
+        wordCount,
+        segmentIndexes: [segmentIndex],
+        segmentWordOffsets: { [segmentIndex]: 0 },
+      });
+    }
+
+    wordOffsets.set(segment.paraKey, startWord + wordCount);
+  });
+
+  return chunks;
+}
 
 // ── Scripture reference expansion ────────────────────────────────────────────
 // Must run BEFORE all other sanitization so "John 3:16" is never handed to the
@@ -312,6 +357,9 @@ interface Props {
   slug:       string;
   /** Generated chapter narration URL from Voice Studio local storage. */
   chapterAudioUrl?: string | null;
+  clonedVoiceId: string | null;
+  clonedVoiceActive: boolean;
+  onClonedVoiceActiveChange: (active: boolean) => void;
   /** External seek request for recorded audio (segment + word offset). */
   recordedSeekRequest?: { token: number; segIdx: number; wordIdx: number } | null;
   /** Emits active paragraph key while recorded audio plays. */
@@ -334,7 +382,8 @@ interface Props {
 }
 
 export function AudioReader({
-  chapter, bookTitle, readerHref, slug, chapterAudioUrl, recordedSeekRequest, onRecordedParaKeyChange, onRecordedWordPositionChange, theme, fontFamily,
+  chapter, bookTitle, readerHref, slug, chapterAudioUrl, clonedVoiceId, clonedVoiceActive, onClonedVoiceActiveChange,
+  recordedSeekRequest, onRecordedParaKeyChange, onRecordedWordPositionChange, theme, fontFamily,
   onClose, startFrom,
 }: Props) {
   const {
@@ -345,6 +394,17 @@ export function AudioReader({
 
   const prevStartFrom = useRef<number | undefined>(undefined);
   const recordedAudioRef = useRef<HTMLAudioElement | null>(null);
+  const clonedAudioRef = useRef<HTMLAudioElement | null>(null);
+  const clonedRequestRef = useRef(0);
+  const clonedAbortRef = useRef<AbortController | null>(null);
+  const clonedSourceRef = useRef<ReaderAudioSource | null>(null);
+  const clonedChunkIndexRef = useRef(0);
+  const [clonedChunkIndex, setClonedChunkIndex] = useState(0);
+  const [clonedSegmentIndex, setClonedSegmentIndex] = useState(0);
+  const [clonedStatus, setClonedStatus] = useState<"idle" | "loading" | "playing" | "paused" | "ready" | "error">("idle");
+  const [clonedError, setClonedError] = useState<string | null>(null);
+  const chapterSegments = useMemo(() => parseChapter(chapter), [chapter]);
+  const clonedChunks = useMemo(() => buildVoiceReadChunks(chapterSegments), [chapterSegments]);
   const recordedTimelineRef = useRef<Array<{
     start: number;
     end: number;
@@ -354,7 +414,8 @@ export function AudioReader({
   }>>([]);
   const [recordedPlaying, setRecordedPlaying] = useState(false);
 
-  const hasRecordedAudio = Boolean(chapterAudioUrl);
+  const hasRecordedAudio = Boolean(chapterAudioUrl) && !clonedVoiceActive;
+  const activeSegmentIndex = clonedVoiceActive ? clonedSegmentIndex : segIdx;
 
   useEffect(() => {
     if (!hasRecordedAudio) return;
@@ -457,27 +518,25 @@ export function AudioReader({
     setPins(getAudioPins(slug, chapterKey));
   }, [slug, chapterKey]);
 
-  const isPinnedHere = pins.some((p) => p.segIdx === segIdx);
+  const isPinnedHere = pins.some((p) => p.segIdx === activeSegmentIndex);
 
   const togglePin = useCallback(() => {
-    const existing = pins.find((p) => p.segIdx === segIdx);
+    const existing = pins.find((p) => p.segIdx === activeSegmentIndex);
     if (existing) {
       removeAudioPin(slug, chapterKey, existing.id);
     } else {
       addAudioPin(slug, chapterKey, {
-        id: crypto.randomUUID(),
-        segIdx,
-        label: currentSeg?.text?.slice(0, 60) ?? `Segment ${segIdx + 1}`,
-        addedAt: new Date().toISOString(),
+        segIdx: activeSegmentIndex,
+        label: chapterSegments[activeSegmentIndex]?.text?.slice(0, 60) ?? `Segment ${activeSegmentIndex + 1}`,
       });
     }
     setPins(getAudioPins(slug, chapterKey));
-  }, [slug, chapterKey, segIdx, pins, currentSeg]);
+  }, [slug, chapterKey, activeSegmentIndex, pins, chapterSegments]);
 
   // Register chapter with the global engine when chapter changes
   useEffect(() => {
     if (hasRecordedAudio) return;
-    const segs: Segment[] = parseChapter(chapter);
+    const segs: Segment[] = chapterSegments;
     const meta: AudioChapterMeta = {
       chapterKey: `${slug}-ch-${chapter.number}`,
       title:      chapter.title,
@@ -585,7 +644,203 @@ export function AudioReader({
     void audioEl.play().catch(() => {});
   }, [chapter, hasRecordedAudio, recordedSeekRequest]);
 
+  const playClonedChunk = useCallback(async (chunkIndex: number, seekWordIndex?: number) => {
+    const chunk = clonedChunks[chunkIndex];
+    if (!clonedVoiceId || !chunk) return;
+
+    clonedAbortRef.current?.abort();
+    const controller = new AbortController();
+    clonedAbortRef.current = controller;
+    const requestId = ++clonedRequestRef.current;
+    clonedChunkIndexRef.current = chunkIndex;
+    setClonedChunkIndex(chunkIndex);
+    setClonedStatus("loading");
+    setClonedError(null);
+
+    try {
+      const source = await synthesizeReaderChunk({
+        text: chunk.text,
+        voiceId: clonedVoiceId,
+        slug,
+        chapterId: `reader-ch-${chapter.number}-p-${chunkIndex}`,
+        speed: RATES[rateIdx],
+        signal: controller.signal,
+      });
+      if (requestId !== clonedRequestRef.current) {
+        if (source.revoke) URL.revokeObjectURL(source.src);
+        return;
+      }
+
+      const audio = clonedAudioRef.current;
+      if (!audio) throw new Error("The cloned-voice audio player is unavailable.");
+      setClonedSegmentIndex(chunk.segmentIndexes[0] ?? 0);
+      audio.pause();
+      if (clonedSourceRef.current?.revoke) URL.revokeObjectURL(clonedSourceRef.current.src);
+      clonedSourceRef.current = source;
+      audio.src = source.src;
+      audio.playbackRate = 1;
+
+      if (seekWordIndex !== undefined && chunk.wordCount > 0) {
+        if (audio.readyState < 1) {
+          await new Promise<void>((resolve) => audio.addEventListener("loadedmetadata", () => resolve(), { once: true }));
+        }
+        if (requestId !== clonedRequestRef.current) return;
+        if (Number.isFinite(audio.duration)) {
+          audio.currentTime = audio.duration * Math.min(1, Math.max(0, seekWordIndex / chunk.wordCount));
+        }
+      }
+
+      onRecordedParaKeyChange?.(chunk.paraKey);
+      try {
+        await audio.play();
+        if (requestId === clonedRequestRef.current) setClonedStatus("playing");
+      } catch {
+        if (requestId === clonedRequestRef.current) setClonedStatus("ready");
+      }
+    } catch (error) {
+      if (controller.signal.aborted || requestId !== clonedRequestRef.current) return;
+      setClonedError(error instanceof Error ? error.message : "Could not play your cloned voice.");
+      setClonedStatus("error");
+    }
+  }, [chapter.number, clonedChunks, clonedVoiceId, onRecordedParaKeyChange, rateIdx, slug]);
+
+  const handleClonedTimeUpdate = useCallback(() => {
+    const audio = clonedAudioRef.current;
+    const chunk = clonedChunks[clonedChunkIndexRef.current];
+    if (!audio || !chunk) return;
+    onRecordedParaKeyChange?.(chunk.paraKey);
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0 || chunk.wordCount <= 0) return;
+    const localWord = Math.min(chunk.wordCount - 1, Math.floor((audio.currentTime / audio.duration) * chunk.wordCount));
+    const activeSegment = Object.entries(chunk.segmentWordOffsets)
+      .filter(([, offset]) => offset <= localWord)
+      .sort((left, right) => right[1] - left[1])[0];
+    if (activeSegment) setClonedSegmentIndex(Number(activeSegment[0]));
+    onRecordedWordPositionChange?.({ paraKey: chunk.paraKey, wordIndex: chunk.startWord + localWord });
+  }, [clonedChunks, onRecordedParaKeyChange, onRecordedWordPositionChange]);
+
+  const handleClonedEnded = useCallback(() => {
+    if (!clonedVoiceActive) return;
+    const nextChunk = clonedChunkIndexRef.current + 1;
+    if (nextChunk >= clonedChunks.length) {
+      if (clonedSourceRef.current?.revoke) URL.revokeObjectURL(clonedSourceRef.current.src);
+      clonedSourceRef.current = null;
+      setClonedStatus("idle");
+      onRecordedParaKeyChange?.(null);
+      onRecordedWordPositionChange?.(null);
+      return;
+    }
+    void playClonedChunk(nextChunk);
+  }, [clonedChunks.length, clonedVoiceActive, onRecordedParaKeyChange, onRecordedWordPositionChange, playClonedChunk]);
+
+  const processedCloneSeekRef = useRef(0);
+  useEffect(() => {
+    if (!clonedVoiceActive) {
+      if (recordedSeekRequest) processedCloneSeekRef.current = recordedSeekRequest.token;
+      return;
+    }
+    if (!recordedSeekRequest || recordedSeekRequest.token === processedCloneSeekRef.current) return;
+    const targetChunkIndex = clonedChunks.findIndex((chunk) => chunk.segmentIndexes.includes(recordedSeekRequest.segIdx));
+    if (targetChunkIndex < 0) return;
+    processedCloneSeekRef.current = recordedSeekRequest.token;
+    const chunk = clonedChunks[targetChunkIndex];
+    const wordOffset = chunk.segmentWordOffsets[recordedSeekRequest.segIdx] ?? 0;
+    void playClonedChunk(targetChunkIndex, wordOffset + recordedSeekRequest.wordIdx);
+  }, [clonedChunks, clonedVoiceActive, playClonedChunk, recordedSeekRequest]);
+
+  useEffect(() => {
+    if (clonedVoiceActive) {
+      recordedAudioRef.current?.pause();
+      return;
+    }
+    clonedRequestRef.current += 1;
+    clonedAbortRef.current?.abort();
+    clonedAudioRef.current?.pause();
+    clonedAudioRef.current?.removeAttribute("src");
+    clonedAudioRef.current?.load();
+    if (clonedSourceRef.current?.revoke) URL.revokeObjectURL(clonedSourceRef.current.src);
+    clonedSourceRef.current = null;
+    setClonedStatus("idle");
+    setClonedError(null);
+    onRecordedParaKeyChange?.(null);
+    onRecordedWordPositionChange?.(null);
+  }, [clonedVoiceActive, onRecordedParaKeyChange, onRecordedWordPositionChange]);
+
+  useEffect(() => {
+    clonedRequestRef.current += 1;
+    clonedAbortRef.current?.abort();
+    clonedAudioRef.current?.pause();
+    if (clonedSourceRef.current?.revoke) URL.revokeObjectURL(clonedSourceRef.current.src);
+    clonedSourceRef.current = null;
+    clonedChunkIndexRef.current = 0;
+    setClonedChunkIndex(0);
+    setClonedSegmentIndex(0);
+    setClonedStatus("idle");
+    setClonedError(null);
+    onRecordedParaKeyChange?.(null);
+    onRecordedWordPositionChange?.(null);
+  }, [chapter.number, onRecordedParaKeyChange, onRecordedWordPositionChange, slug]);
+
+  useEffect(() => () => {
+    clonedRequestRef.current += 1;
+    clonedAbortRef.current?.abort();
+    clonedAudioRef.current?.pause();
+    if (clonedSourceRef.current?.revoke) URL.revokeObjectURL(clonedSourceRef.current.src);
+  }, []);
+
+  const seekToSegment = (segmentIndex: number) => {
+    if (!clonedVoiceActive) {
+      seekTo(segmentIndex);
+      return;
+    }
+    const chunkIndex = clonedChunks.findIndex((chunk) => chunk.segmentIndexes.includes(segmentIndex));
+    if (chunkIndex >= 0) {
+      setClonedSegmentIndex(segmentIndex);
+      const wordOffset = clonedChunks[chunkIndex].segmentWordOffsets[segmentIndex] ?? 0;
+      void playClonedChunk(chunkIndex, wordOffset);
+    }
+  };
+
+  const stopPlayback = () => {
+    stop();
+    if (!clonedVoiceActive) return;
+    clonedRequestRef.current += 1;
+    clonedAbortRef.current?.abort();
+    clonedAudioRef.current?.pause();
+    clonedAudioRef.current?.removeAttribute("src");
+    clonedAudioRef.current?.load();
+    if (clonedSourceRef.current?.revoke) URL.revokeObjectURL(clonedSourceRef.current.src);
+    clonedSourceRef.current = null;
+    clonedChunkIndexRef.current = 0;
+    setClonedChunkIndex(0);
+    setClonedStatus("idle");
+    setClonedError(null);
+    onRecordedParaKeyChange?.(null);
+    onRecordedWordPositionChange?.(null);
+  };
+
   const togglePlay = () => {
+    if (clonedVoiceActive) {
+      const audio = clonedAudioRef.current;
+      if (clonedStatus === "playing") {
+        audio?.pause();
+        setClonedStatus("paused");
+      } else if (clonedStatus === "loading") {
+        clonedRequestRef.current += 1;
+        clonedAbortRef.current?.abort();
+        audio?.pause();
+        audio?.removeAttribute("src");
+        audio?.load();
+        if (clonedSourceRef.current?.revoke) URL.revokeObjectURL(clonedSourceRef.current.src);
+        clonedSourceRef.current = null;
+        setClonedStatus("idle");
+      } else if ((clonedStatus === "paused" || clonedStatus === "ready") && audio?.src) {
+        void audio.play().then(() => setClonedStatus("playing")).catch(() => setClonedStatus("ready"));
+      } else {
+        const startIndex = clonedChunkIndex >= clonedChunks.length - 1 && clonedStatus === "idle" ? 0 : clonedChunkIndex;
+        void playClonedChunk(startIndex);
+      }
+      return;
+    }
     if (hasRecordedAudio) {
       const audioEl = recordedAudioRef.current;
       if (!audioEl) return;
@@ -602,6 +857,36 @@ export function AudioReader({
     else if (state === "paused")  resume();
   };
 
+  const cloneVoiceToggle = clonedVoiceId ? (
+    <button
+      type="button"
+      onClick={() => {
+        if (!clonedVoiceActive) {
+          recordedAudioRef.current?.pause();
+          stop();
+        }
+        onClonedVoiceActiveChange(!clonedVoiceActive);
+      }}
+      aria-label={clonedVoiceActive ? "Switch from your cloned voice" : "Read in your cloned voice"}
+      title={clonedVoiceActive ? "Your cloned voice is active" : "Read in your cloned voice"}
+      style={{
+        width: "3rem", height: "3rem", flexShrink: 0,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        color: clonedVoiceActive ? theme.accent : theme.muted,
+        background: clonedVoiceActive ? `${theme.accent}18` : "none",
+        border: `1px solid ${clonedVoiceActive ? theme.accent : theme.border}`,
+        borderRadius: "50%", cursor: "pointer",
+      }}
+    >
+      <svg viewBox="0 0 24 24" fill="currentColor" style={{ width: "1rem", height: "1rem" }} aria-hidden="true">
+        <path d="M12 1a4 4 0 0 1 4 4v6a4 4 0 0 1-8 0V5a4 4 0 0 1 4-4zm7 10a1 1 0 1 0-2 0 5 5 0 0 1-10 0 1 1 0 1 0-2 0 7 7 0 0 0 6 6.92V20H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-2.08A7 7 0 0 0 19 11z" />
+      </svg>
+    </button>
+  ) : null;
+
+  const isPlaying = clonedVoiceActive ? clonedStatus === "playing" : hasRecordedAudio ? recordedPlaying : state === "playing";
+  const isBusy = clonedVoiceActive && clonedStatus === "loading";
+
   return (
     <div style={{ flexShrink: 0 }}>
       {chapterAudioUrl && (
@@ -614,6 +899,21 @@ export function AudioReader({
             style={{ display: "none" }}
           />
         </>
+      )}
+      {clonedVoiceId && (
+        <audio
+          /* eslint-disable-next-line jsx-a11y/media-has-caption */
+          ref={clonedAudioRef}
+          preload="none"
+          onTimeUpdate={handleClonedTimeUpdate}
+          onSeeked={handleClonedTimeUpdate}
+          onEnded={handleClonedEnded}
+          onPlay={() => setClonedStatus("playing")}
+          onPause={() => {
+            if (clonedVoiceActive && clonedStatus === "playing") setClonedStatus("paused");
+          }}
+          style={{ display: "none" }}
+        />
       )}
 
       {hasRecordedAudio ? (
@@ -638,6 +938,8 @@ export function AudioReader({
               Recorded narration
             </p>
           </div>
+
+          {cloneVoiceToggle}
 
           <button onClick={togglePlay} aria-label={recordedPlaying ? "Pause recorded narration" : "Play recorded narration"} style={{
             width: "2.5rem", height: "2.5rem", borderRadius: "50%",
@@ -678,7 +980,7 @@ export function AudioReader({
         <div style={{
           position: "absolute", top: 0, left: 0, height: "100%",
           width: segTotal > 0
-            ? `${Math.round((segIdx / segTotal) * 100)}%`
+            ? `${Math.round(((clonedVoiceActive ? clonedSegmentIndex : segIdx) / segTotal) * 100)}%`
             : "0%",
           background: `linear-gradient(to right, ${theme.accent}bb, ${theme.accent})`,
           transition: "width 0.5s ease",
@@ -687,7 +989,7 @@ export function AudioReader({
         {segTotal > 0 && pins.map((pin) => (
           <button
             key={pin.id}
-            onClick={() => seekTo(pin.segIdx)}
+            onClick={() => seekToSegment(pin.segIdx)}
             title={pin.label}
             aria-label={`Jump to: ${pin.label}`}
             style={{
@@ -724,11 +1026,20 @@ export function AudioReader({
             Chapter {chapter.number}
           </p>
           <p style={{ margin: "0.12rem 0 0", lineHeight: 1.25, fontSize: "0.62rem", fontFamily, color: theme.muted }}>
-            {state === "playing" ? "Now reading…"
-              : state === "paused" ? "Paused"
-              : chapter.title}
+            {clonedVoiceActive
+              ? clonedStatus === "loading" ? "Generating your voice…"
+                : clonedStatus === "error" ? clonedError ?? "Voice generation failed"
+                  : clonedStatus === "ready" ? "Audio ready · tap play"
+                    : clonedStatus === "paused" ? "Your voice · paused"
+                      : clonedStatus === "playing" ? "Your voice · reading"
+                        : "Your voice · on demand"
+              : state === "playing" ? "Now reading…"
+                : state === "paused" ? "Paused"
+                  : chapter.title}
           </p>
         </div>
+
+        {cloneVoiceToggle}
 
         {/* Speed pill */}
         <button onClick={cycleRate} aria-label="Change speed" style={{
@@ -745,7 +1056,7 @@ export function AudioReader({
         </button>
 
         {/* Narrator persona — cycles Balanced → Storyteller → Preacher → Podcast */}
-        <button
+        {!clonedVoiceId && <button
           onClick={handleCyclePersona}
           aria-label={`Narrator style: ${NARRATOR_PERSONAS[localPersonaIdx].name}`}
           title={NARRATOR_PERSONAS[localPersonaIdx].name}
@@ -774,7 +1085,7 @@ export function AudioReader({
               pointerEvents: "none",
             }} />
           )}
-        </button>
+        </button>}
 
         {/* Sleep timer — moon button */}
         <button
@@ -823,8 +1134,8 @@ export function AudioReader({
         </button>
 
         {/* Stop */}
-        {state !== "idle" && (
-          <button onClick={stop} aria-label="Stop" style={{
+        {(state !== "idle" || (clonedVoiceActive && clonedStatus !== "idle")) && (
+          <button onClick={stopPlayback} aria-label="Stop" style={{
             width: "2.25rem", height: "2.25rem",
             background: "none",
             border: `1px solid ${theme.border}`,
@@ -841,10 +1152,10 @@ export function AudioReader({
         )}
 
         {/* Play / Pause */}
-        <button onClick={togglePlay} aria-label={state === "playing" ? "Pause" : "Play"} style={{
+        <button onClick={togglePlay} aria-label={isPlaying ? "Pause" : isBusy ? "Cancel voice generation" : "Play"} style={{
           width: "2.5rem", height: "2.5rem", borderRadius: "50%",
           background: theme.accent,
-          boxShadow: state === "playing"
+          boxShadow: isPlaying
             ? `0 0 0 4px ${theme.accent}28, 0 2px 10px ${theme.accent}50`
             : `0 2px 8px ${theme.accent}3a`,
           border: "none", cursor: "pointer",
@@ -853,7 +1164,7 @@ export function AudioReader({
           flexShrink: 0,
           transition: "box-shadow 0.25s ease",
         }}>
-          {state === "playing" ? (
+          {isPlaying ? (
             <svg viewBox="0 0 24 24" fill="currentColor" style={{ width: "0.85rem", height: "0.85rem" }}>
               <rect x="6" y="5" width="4" height="14" rx="1.5" />
               <rect x="14" y="5" width="4" height="14" rx="1.5" />

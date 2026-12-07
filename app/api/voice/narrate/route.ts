@@ -23,6 +23,7 @@ const RequestSchema = z.object({
   slug:       z.string().min(1).max(100),
   language:   z.string().default("en"),
   speed:      z.number().min(0.5).max(2.0).default(1.0),
+  persistToR2: z.boolean().default(true),
 });
 
 export async function POST(req: NextRequest) {
@@ -64,6 +65,7 @@ export async function POST(req: NextRequest) {
           speaker_wav_url: speakerWavUrl,
           language: input.language,
           speed: input.speed,
+          return_audio_base64: !input.persistToR2,
           // Pass chapter metadata so finalize can build the R2 key
           chapter_id: input.chapterId,
           slug: input.slug,

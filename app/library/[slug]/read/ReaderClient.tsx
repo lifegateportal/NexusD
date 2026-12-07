@@ -22,6 +22,7 @@ import { AudioReader, parseChapter } from "./AudioReader";
 import { AnnotationsPanel, saveAnnotation, loadAnnotations, ANNO_COLOR_MAP } from "./AnnotationsPanel";
 import type { AnnotationColor, Annotation } from "./AnnotationsPanel";
 import { useAudioPlayer } from "@/lib/audio-player-context";
+import { z } from "zod";
 
 // ── Reader theme palette ──────────────────────────────────────────────────────
 
@@ -72,6 +73,14 @@ const FONT_FAMILIES = {
 
 const CHROME_H = "3.25rem";
 const VOICE_STUDIO_STORAGE_PREFIX = "nexus_voice_studio_";
+const VoiceStudioStorageSchema = z.object({
+  voiceId: z.string().min(1).nullable().optional(),
+  chapters: z.array(z.object({
+    chapterId: z.string().optional(),
+    status: z.string().optional(),
+    audioUrl: z.string().nullable().optional(),
+  }).passthrough()).optional(),
+}).passthrough();
 
 type WordTapHandler = (paraKey: string, wordIndex: number) => void;
 
@@ -1226,6 +1235,8 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   const [audioParaKey,   setAudioParaKey]   = useState<string | null>(null);
   const [audioWordPosition, setAudioWordPosition] = useState<{ paraKey: string; wordIndex: number } | null>(null);
   const [chapterAudioUrl, setChapterAudioUrl] = useState<string | null>(null);
+  const [clonedVoiceId, setClonedVoiceId] = useState<string | null>(null);
+  const [clonedVoiceActive, setClonedVoiceActive] = useState(false);
   const [recordedSeekRequest, setRecordedSeekRequest] = useState<{ token: number; segIdx: number; wordIdx: number } | null>(null);
   const [annoPanelOpen,  setAnnoPanelOpen]  = useState(false);
   const [selection,      setSelection]      = useState<{ text: string; rect: DOMRect } | null>(null);
@@ -1539,6 +1550,30 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
     };
   }, [manifest.jobId, manifest.narrationUrls, slug, currentAudioTrackId]);
 
+  useEffect(() => {
+    setClonedVoiceId(null);
+    setClonedVoiceActive(false);
+    if (typeof window === "undefined") return;
+
+    const storageKeys = [manifest.jobId, slug]
+      .filter((value): value is string => Boolean(value))
+      .map((value) => `${VOICE_STUDIO_STORAGE_PREFIX}${value}`);
+
+    for (const storageKey of storageKeys) {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) continue;
+        const saved = VoiceStudioStorageSchema.safeParse(JSON.parse(raw) as unknown);
+        if (!saved.success || !saved.data.voiceId) continue;
+        setClonedVoiceId(saved.data.voiceId);
+        setClonedVoiceActive(true);
+        return;
+      } catch {
+        // Ignore malformed local Voice Studio state.
+      }
+    }
+  }, [manifest.jobId, slug]);
+
   // ── Dog-ear bookmark helpers (depend on currentSection) ─────────────────
   const isBookmarked = bookmarks.some((b) => b.chapterIndex === chapterIndex);
 
@@ -1590,7 +1625,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
     const target = segments.find((entry) => wordIndex >= entry.startWord && wordIndex < entry.endWord) ?? segments[segments.length - 1];
     if (!target) return;
     const localWordIndex = Math.max(0, wordIndex - target.startWord);
-    if (chapterAudioUrl) {
+    if (chapterAudioUrl || clonedVoiceActive) {
       seekTokenRef.current += 1;
       setRecordedSeekRequest({ token: seekTokenRef.current, segIdx: target.segIdx, wordIdx: localWordIndex });
       return;
@@ -1600,7 +1635,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
     } else {
       audioSeekTo(target.segIdx);
     }
-  }, [audioOpen, audioSeekTo, audioSeekToWord, chapterAudioUrl]);
+  }, [audioOpen, audioSeekTo, audioSeekToWord, chapterAudioUrl, clonedVoiceActive]);
 
   const handleRecordedWordPositionChange = useCallback((
     position: { paraKey: string; wordIndex: number } | null,
@@ -1612,13 +1647,13 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   // This is more reliable than the onProgress callback chain because it doesn't
   // depend on the callback being kept fresh across re-renders.
   useEffect(() => {
-    if (chapterAudioUrl) return;
+    if (chapterAudioUrl || clonedVoiceActive) return;
     if (!audioOpen) { setAudioParaKey(null); return; }
     if (!audioCurrentSeg) { setAudioParaKey(null); return; }
     setAudioParaKey(audioCurrentSeg.paraKey);
-  }, [audioOpen, audioCurrentSeg, chapterAudioUrl]);
+  }, [audioOpen, audioCurrentSeg, chapterAudioUrl, clonedVoiceActive]);
   useEffect(() => {
-    if (chapterAudioUrl) return;
+    if (chapterAudioUrl || clonedVoiceActive) return;
     if (!audioOpen || !audioCurrentSeg || audioCurrentWord < 0) {
       setAudioWordPosition(null);
       return;
@@ -1635,7 +1670,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
       paraKey: audioCurrentSeg.paraKey,
       wordIndex: segment.startWord + Math.min(audioCurrentWord, segment.endWord - segment.startWord - 1),
     });
-  }, [audioOpen, audioCurrentSeg, audioCurrentWord, audioSegIdx, chapterAudioUrl]);
+  }, [audioOpen, audioCurrentSeg, audioCurrentWord, audioSegIdx, chapterAudioUrl, clonedVoiceActive]);
   useEffect(() => { if (!audioOpen) { setAudioParaKey(null); setAudioWordPosition(null); } }, [audioOpen]);
   useEffect(() => { setAudioParaKey(null); setAudioWordPosition(null); }, [chapterIndex]);
 
@@ -2292,9 +2327,12 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
           readerHref={`/library/${slug}/read`}
           slug={slug}
           chapterAudioUrl={chapterAudioUrl}
+          clonedVoiceId={clonedVoiceId}
+          clonedVoiceActive={clonedVoiceActive}
+          onClonedVoiceActiveChange={setClonedVoiceActive}
           recordedSeekRequest={recordedSeekRequest}
-          onRecordedParaKeyChange={chapterAudioUrl ? setAudioParaKey : undefined}
-          onRecordedWordPositionChange={chapterAudioUrl ? handleRecordedWordPositionChange : undefined}
+          onRecordedParaKeyChange={chapterAudioUrl || clonedVoiceActive ? setAudioParaKey : undefined}
+          onRecordedWordPositionChange={chapterAudioUrl || clonedVoiceActive ? handleRecordedWordPositionChange : undefined}
           theme={theme}
           fontFamily={fontFamily}
           onClose={() => setAudioOpen(false)}

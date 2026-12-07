@@ -299,6 +299,14 @@ def action_synthesize(job_input: dict) -> dict:
     with wave.open(io.BytesIO(stitched)) as wf:
         duration_sec = wf.getnframes() / wf.getframerate()
 
+    if job_input.get("return_audio_base64"):
+        return {
+            "wav_base64": base64.b64encode(stitched).decode("ascii"),
+            "duration_sec": round(duration_sec, 1),
+            "format": "wav",
+            "sample_rate": 22050,
+        }
+
     safe_slug = re.sub(r"[^a-z0-9-]", "-", slug.lower()).strip("-") or "default"
     safe_chapter = re.sub(r"[^a-z0-9-]", "-", chapter_id.lower()).strip("-") or "chapter"
     key = f"audio/books/{safe_slug}/{safe_chapter}.wav"

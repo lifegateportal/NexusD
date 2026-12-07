@@ -24,6 +24,7 @@ const RequestSchema = z.object({
   runpodJobId: z.string().min(1),
   chapterId:   z.string().min(1).max(100),
   slug:        z.string().min(1).max(100),
+  persistToR2: z.boolean().default(true),
 });
 
 function makeS3(): S3Client {
@@ -260,10 +261,6 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET_NAME) {
-      return NextResponse.json({ status: "FAILED", error: "R2 storage not configured" }, { status: 503 });
-    }
-
     const wavB64 = extractAudioBase64(output);
     if (!wavB64) {
       return NextResponse.json({
@@ -272,6 +269,14 @@ export async function POST(req: NextRequest) {
       });
     }
     const durationSec = asNumber(output.duration_sec ?? output.duration) ?? 0;
+
+    if (!input.persistToR2) {
+      return NextResponse.json({ status: "COMPLETED", audioBase64: wavB64, durationSec });
+    }
+
+    if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET_NAME) {
+      return NextResponse.json({ status: "FAILED", error: "R2 storage not configured" }, { status: 503 });
+    }
 
     const s3 = makeS3();
     const safeSlug = input.slug.replace(/[^a-z0-9-]/gi, "-").toLowerCase();
