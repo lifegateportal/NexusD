@@ -80,6 +80,8 @@ const STAGE_ORDER: PipelineStage[] = [
   "idle", "transcribing", "filtering", "analyzing", "mapping", "architecting",
   "assigning", "writing", "polishing", "frontmatter", "exporting", "complete",
 ];
+const SimpleDirectResponseLengthSchema = z.enum(["default", "longer"]);
+type SimpleDirectResponseLength = z.infer<typeof SimpleDirectResponseLengthSchema>;
 type SignalFilterState = "idle" | "applied" | "skipped";
 type QualityReport = { score: number; pass: boolean; issues: { severity: "warn" | "error"; message: string }[] };
 type ReviewTab = "manuscript" | "source-map" | "audio-sources";
@@ -2148,6 +2150,7 @@ export function EbookPipeline({
   const [useSimpleDirectBookMode, setUseSimpleDirectBookMode] = useState(false);
   const [selectedEbookModel, setSelectedEbookModel] = useState<"deepseek" | "gemini">("deepseek");
   const [simpleDirectTemperature, setSimpleDirectTemperature] = useState(0.3);
+  const [simpleDirectResponseLength, setSimpleDirectResponseLength] = useState<SimpleDirectResponseLength>("default");
   const [oneChapterPerUpload, setOneChapterPerUpload] = useState(false);
   // Proposal 2: single-call chapter writer — set true to try, false to revert to per-section
   const [useChapterWriter, setUseChapterWriter] = useState(false);
@@ -3883,7 +3886,7 @@ export function EbookPipeline({
           authorName: "the Author",
           chapterCount: slotWriteList.length,
           oneChapterPerSlot: true,
-          responseLength: "default",
+          responseLength: simpleDirectResponseLength,
           conversationInstructions: [
             `Target audience: ${targetAudience || "not specified"}`,
             `Author voice: ${simpleVoiceDNA.toneProfile || "not specified"}`,
@@ -3921,7 +3924,7 @@ export function EbookPipeline({
             persona: "the author",
             agent: "nexusR1",
             writingStyle: "book-prose",
-            responseLength: "default",
+            responseLength: simpleDirectResponseLength,
             transcriptScope: "selected",
             selectedTranscriptLabel: slot.label,
             targetAudience,
@@ -5269,7 +5272,7 @@ export function EbookPipeline({
             <div className="select-none">
               <p className="text-sm font-medium text-slate-200 leading-tight">Simple Direct Book Mode</p>
               <p className="text-[10px] text-slate-500 mt-0.5">
-                Uses direct slot-to-chapter generation through simple-book for faster production while preserving source-map and save/reload behavior.
+                Uses direct transcript-slot-to-chapter generation through the NexusLM outline and draft routes, with source-map and save/reload behavior.
               </p>
             </div>
           </div>
@@ -5288,6 +5291,29 @@ export function EbookPipeline({
             </select>
             <p className="text-[10px] text-slate-600">Select which LLM to use for chapter generation, voice analysis, and front/back matter.</p>
           </div>
+
+          {/* Simple direct writing length */}
+          <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+            <label htmlFor="simple-direct-response-length" className="text-sm font-semibold text-slate-300 lg:w-56 lg:flex-shrink-0">
+              Simple Direct Writing Length
+            </label>
+            <select
+              id="simple-direct-response-length"
+              value={simpleDirectResponseLength}
+              onChange={(e) => {
+                if (isRunning) return;
+                setSimpleDirectResponseLength(SimpleDirectResponseLengthSchema.parse(e.target.value));
+              }}
+              disabled={isRunning}
+              className="w-full min-h-[48px] rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-base text-slate-100 outline-none focus:border-violet-500/40 disabled:opacity-60 disabled:cursor-not-allowed lg:flex-1"
+            >
+              <option value="default">Default (current length)</option>
+              <option value="longer">Longer</option>
+            </select>
+          </div>
+          <p className="text-[10px] text-slate-600">
+            Applies only in Simple Direct Book Mode. Default preserves the current chapter budget; Longer gives the outline a larger chapter budget and the writer more room to develop source-supported material.
+          </p>
 
           {/* Simple direct temperature control */}
           <div className="flex flex-col gap-2">
