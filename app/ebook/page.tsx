@@ -37,10 +37,14 @@ import {
   type ProjectFolder,
 } from "@/lib/project-organization-store";
 import { fetchProjectFromCloud, listProjects, saveProject } from "@/lib/project-store";
-import { getEbookJob } from "@/lib/ebook-job-store";
+import {
+  getEbookJob,
+  saveEbookJobLocally,
+  setActiveEbookJobId,
+} from "@/lib/ebook-job-store";
 
-const JOB_STATE_KEY = "nexus_ebook_job_state";
-const JOB_STORAGE_KEY = "nexus_ebook_current_job"; // IndexedDB job-ID pointer
+const JOB_STATE_KEY = "nexus_ebook_job_state"; // Legacy cache; IndexedDB is authoritative.
+const JOB_STORAGE_KEY = "nexus_ebook_current_job";
 const PENDING_MOUNT_KEY = "nexus_ebook_pending_mount";
 const VOICE_STUDIO_STORAGE_PREFIX = "nexus_voice_studio_";
 const VALID_JOB_STATUSES = new Set([
@@ -172,7 +176,7 @@ function EbookPageClient() {
   const [hasContinueState, setHasContinueState] = useState(false);
   const [folders, setFolders] = useState<ProjectFolder[]>([]);
   const [folderSyncError, setFolderSyncError] = useState<string | null>(null);
-  // Incrementing this key remounts <EbookPipeline> so it re-reads localStorage on load
+  // Incrementing this key remounts <EbookPipeline> so it re-reads the active checkpoint.
   const [pipelineKey, setPipelineKey] = useState(0);
   const hydratedLoadRef = useRef<string | null>(null);
 
@@ -385,48 +389,50 @@ function EbookPageClient() {
   }, [requestedTab]);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(PENDING_MOUNT_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as {
-        projectId?: string;
-        projectName?: string;
-        jobState?: unknown;
-        ebookManifest?: unknown;
-        coverImageUrl?: string | null;
-        authorImageUrl?: string | null;
-        ts?: number;
-      };
-      if (typeof parsed.ts !== "number" || Date.now() - parsed.ts > 120000) {
+    void (async () => {
+      try {
+        const raw = localStorage.getItem(PENDING_MOUNT_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as {
+          projectId?: string;
+          projectName?: string;
+          jobState?: unknown;
+          ebookManifest?: unknown;
+          coverImageUrl?: string | null;
+          authorImageUrl?: string | null;
+          ts?: number;
+        };
+        if (typeof parsed.ts !== "number" || Date.now() - parsed.ts > 120000) {
+          localStorage.removeItem(PENDING_MOUNT_KEY);
+          return;
+        }
+        const jobParsed = EbookJobStateSchema.safeParse(parsed.jobState);
+        if (!jobParsed.success) {
+          localStorage.removeItem(PENDING_MOUNT_KEY);
+          return;
+        }
+
+        await saveEbookJobLocally(jobParsed.data);
+        setActiveEbookJobId(jobParsed.data.jobId);
+        if (typeof parsed.projectId === "string") setCurrentProjectId(parsed.projectId);
+
+        const manifestParsed = EbookManifestSchema.safeParse(parsed.ebookManifest);
+        if (manifestParsed.success) {
+          setEbookManifest({
+            ...manifestParsed.data,
+            coverImageUrl: manifestParsed.data.coverImageUrl ?? parsed.coverImageUrl ?? null,
+            authorImageUrl: manifestParsed.data.authorImageUrl ?? parsed.authorImageUrl ?? null,
+          });
+        }
+
+        setPipelineKey((k) => k + 1);
+        setActiveTab("pipeline");
+        setStatusMsg({ type: "success", text: `"${parsed.projectName ?? "Project"}" mounted in standalone pipeline.` });
         localStorage.removeItem(PENDING_MOUNT_KEY);
-        return;
+      } catch (error) {
+        setStatusMsg({ type: "error", text: error instanceof Error ? error.message : "Project mount failed." });
       }
-      const jobParsed = EbookJobStateSchema.safeParse(parsed.jobState);
-      if (!jobParsed.success) {
-        localStorage.removeItem(PENDING_MOUNT_KEY);
-        return;
-      }
-
-      localStorage.setItem(JOB_STATE_KEY, JSON.stringify(jobParsed.data));
-      localStorage.setItem(JOB_STORAGE_KEY, jobParsed.data.jobId);
-      if (typeof parsed.projectId === "string") setCurrentProjectId(parsed.projectId);
-
-      const manifestParsed = EbookManifestSchema.safeParse(parsed.ebookManifest);
-      if (manifestParsed.success) {
-        setEbookManifest({
-          ...manifestParsed.data,
-          coverImageUrl: manifestParsed.data.coverImageUrl ?? parsed.coverImageUrl ?? null,
-          authorImageUrl: manifestParsed.data.authorImageUrl ?? parsed.authorImageUrl ?? null,
-        });
-      }
-
-      setPipelineKey((k) => k + 1);
-      setActiveTab("pipeline");
-      setStatusMsg({ type: "success", text: `"${parsed.projectName ?? "Project"}" mounted in standalone pipeline.` });
-      localStorage.removeItem(PENDING_MOUNT_KEY);
-    } catch {
-      localStorage.removeItem(PENDING_MOUNT_KEY);
-    }
+    })();
   }, []);
 
   useEffect(() => {
@@ -439,8 +445,8 @@ function EbookPageClient() {
       try {
         const project = await loadFullEbookProject(requestedLoad);
         if (!project) throw new Error("Project could not be loaded from local storage.");
-        localStorage.setItem(JOB_STATE_KEY, JSON.stringify(project.jobState));
-        localStorage.setItem(JOB_STORAGE_KEY, project.jobState.jobId);
+        await saveEbookJobLocally(project.jobState);
+        setActiveEbookJobId(project.jobState.jobId);
         setCurrentProjectId(project.id);
         const job = project.jobState;
         if (canBuildCompletedManifest(job)) {
@@ -540,9 +546,12 @@ function EbookPageClient() {
       if (!savedJobId) return null;
       const fromStore = await getEbookJob(savedJobId).catch(() => null);
       const parsed = normalizeJobStateForSave(fromStore);
-      if (!hasResumableProgress(parsed)) return null;
-      localStorage.setItem(JOB_STATE_KEY, JSON.stringify(parsed));
-      localStorage.setItem(JOB_STORAGE_KEY, parsed.jobId);
+      if (!parsed || !hasResumableProgress(parsed)) return null;
+      try {
+        setActiveEbookJobId(parsed.jobId);
+      } catch (error) {
+        console.warn("[EbookPage] Could not update the active ebook job pointer:", error);
+      }
       return parsed;
     } catch {
       return null;
@@ -628,8 +637,8 @@ function EbookPageClient() {
         authorImageUrl: existing?.authorImageUrl,
       };
       await saveEbookProject(project);
-      localStorage.setItem(JOB_STATE_KEY, JSON.stringify(project.jobState));
-      localStorage.setItem(JOB_STORAGE_KEY, project.jobState.jobId);
+      await saveEbookJobLocally(project.jobState);
+      setActiveEbookJobId(project.jobState.jobId);
       liveJobStateRef.current = project.jobState;
       setEbookJobState(project.jobState);
       setCurrentProjectId(id);
@@ -802,8 +811,8 @@ function EbookPageClient() {
     try {
       const p = await loadFullEbookProject(id);
       if (!p) throw new Error("Project could not be loaded from local storage.");
-      localStorage.setItem(JOB_STATE_KEY, JSON.stringify(p.jobState));
-      localStorage.setItem(JOB_STORAGE_KEY, p.jobState.jobId);
+      await saveEbookJobLocally(p.jobState);
+      setActiveEbookJobId(p.jobState.jobId);
       liveJobStateRef.current = p.jobState;
       setEbookJobState(p.jobState);
       setCurrentProjectId(p.id);
@@ -897,10 +906,10 @@ function EbookPageClient() {
         : UNFILED_FOLDER_ID,
     };
     await saveEbookProject(importedProject);
+    await saveEbookJobLocally(importedProject.jobState);
+    setActiveEbookJobId(importedProject.jobState.jobId);
     setProjects(await listEbookProjectSummaries());
     setCurrentProjectId(importedProject.id);
-    localStorage.setItem(JOB_STATE_KEY, JSON.stringify(importedProject.jobState));
-    localStorage.setItem(JOB_STORAGE_KEY, importedProject.jobState.jobId);
     liveJobStateRef.current = importedProject.jobState;
     setEbookJobState(importedProject.jobState);
     setPipelineKey((k) => k + 1);
@@ -1050,34 +1059,37 @@ function EbookPageClient() {
 
   const handleEbookUpdate = useCallback((manifest: EbookManifest) => {
     setEbookManifest(manifest);
-    // Write the AI-edited manifest back to localStorage so the pipeline display,
-    // saves, and reloads all reflect the changes immediately.
-    try {
-      const raw = localStorage.getItem(JOB_STATE_KEY);
-      if (raw) {
-        const existing = JSON.parse(raw) as Record<string, unknown>;
-        const updatedJobState = {
-          ...existing,
-          chapters: manifest.chapters,
-          frontMatter: manifest.frontMatter,
-          backMatter: manifest.backMatter ?? null,
-          ...(existing.architecture
-            ? {
-                architecture: {
-                  ...(existing.architecture as Record<string, unknown>),
-                  bookTitle: manifest.bookTitle,
-                  subtitle: manifest.subtitle,
-                  authorName: manifest.authorName,
-                },
-              }
-            : {}),
-        };
-        localStorage.setItem(JOB_STATE_KEY, JSON.stringify(updatedJobState));
-      }
-    } catch {
-      // localStorage unavailable — in-memory state still updated correctly
+    const currentJob = liveJobStateRef.current ?? ebookJobState;
+    if (!currentJob) return;
+    const updatedJobState = EbookJobStateSchema.safeParse({
+      ...currentJob,
+      chapters: manifest.chapters,
+      frontMatter: manifest.frontMatter,
+      backMatter: manifest.backMatter ?? null,
+      ...(currentJob.architecture
+        ? {
+            architecture: {
+              ...currentJob.architecture,
+              bookTitle: manifest.bookTitle,
+              subtitle: manifest.subtitle,
+              authorName: manifest.authorName,
+            },
+          }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    });
+    if (!updatedJobState.success) {
+      console.error("[EbookPage] Could not persist the edited ebook manifest:", updatedJobState.error);
+      return;
     }
-  }, []);
+    liveJobStateRef.current = updatedJobState.data;
+    setEbookJobState(updatedJobState.data);
+    void saveEbookJobLocally(updatedJobState.data)
+      .then(() => setActiveEbookJobId(updatedJobState.data.jobId))
+      .catch((error: unknown) => {
+        console.error("[EbookPage] Could not persist the edited ebook manifest:", error);
+      });
+  }, [ebookJobState]);
 
   const handlePipelineSnapshotChange = useCallback((snapshot: EbookPipelineSnapshot | null) => {
     setEbookPipelineSnapshot(snapshot);
@@ -1133,8 +1145,8 @@ function EbookPageClient() {
       return;
     }
 
-    localStorage.setItem(JOB_STATE_KEY, JSON.stringify(job));
-    localStorage.setItem(JOB_STORAGE_KEY, job.jobId);
+    await saveEbookJobLocally(job);
+    setActiveEbookJobId(job.jobId);
     liveJobStateRef.current = job;
     setEbookJobState(job);
     setCurrentProjectId((prev) => prev || job.jobId);

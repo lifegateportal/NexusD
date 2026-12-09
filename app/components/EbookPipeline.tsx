@@ -9,6 +9,8 @@ import { TranscriptSourceMapPanel } from "@/app/components/TranscriptSourceMapPa
 import { AudioSourceManager } from "@/app/components/AudioSourceManager";
 import {
   saveEbookJob,
+  saveEbookJobLocally,
+  setActiveEbookJobId,
   getEbookJob,
   deleteEbookJob,
   newJobId,
@@ -2115,8 +2117,8 @@ function restoreTranscriptStatuses(files: (File | null)[]): Array<"idle" | "tran
   return files.map((file) => file ? "complete" : "idle");
 }
 
-const JOB_STORAGE_KEY = "nexus_ebook_current_job"; // stores jobId (for IndexedDB)
-const JOB_STATE_KEY = "nexus_ebook_job_state";    // stores full state as JSON (primary)
+const JOB_STORAGE_KEY = "nexus_ebook_current_job";
+const JOB_STATE_KEY = "nexus_ebook_job_state"; // Legacy cache; IndexedDB is authoritative.
 
 export function EbookPipeline({
   ebookManifest,
@@ -2403,10 +2405,9 @@ export function EbookPipeline({
       savedJobRef.current = persistableUpdated;
       onJobStateChange?.(persistableUpdated);
       try {
-        localStorage.setItem(JOB_STATE_KEY, JSON.stringify(persistableUpdated));
-        localStorage.setItem(JOB_STORAGE_KEY, jobId);
+        setActiveEbookJobId(jobId);
       } catch (err) {
-        addLog(`⚠ localStorage save failed: ${err instanceof Error ? err.message : "quota exceeded"}`);
+        addLog(`⚠ Could not update the active ebook job pointer: ${err instanceof Error ? err.message : "unknown error"}`);
       }
       try {
         await saveEbookJob(persistableUpdated);
@@ -2835,7 +2836,7 @@ export function EbookPipeline({
   }
 
   useEffect(() => {
-    // Try localStorage first — it's synchronous and reliably available in Safari
+    // Read the legacy cache for migration before falling back to IndexedDB.
     const tryLocalStorage = () => {
       try {
         const raw = localStorage.getItem(JOB_STATE_KEY);
@@ -2956,9 +2957,9 @@ export function EbookPipeline({
         savedJobRef.current = persistableHydrated;
         onJobStateChange?.(persistableHydrated);
         try {
-          localStorage.setItem(JOB_STATE_KEY, JSON.stringify(persistableHydrated));
-        } catch {
-          // Ignore localStorage failures during restore hydration.
+          setActiveEbookJobId(persistableHydrated.jobId);
+        } catch (err) {
+          console.warn("[EbookPipeline] Could not update the active ebook job pointer:", err);
         }
         void saveEbookJob(persistableHydrated).catch(() => {
           // Ignore IndexedDB failures during restore hydration.
@@ -2971,7 +2972,15 @@ export function EbookPipeline({
     };
 
     const fromLocal = tryLocalStorage();
-    if (fromLocal) { restore(fromLocal); return; }
+    if (fromLocal) {
+      restore(fromLocal);
+      void saveEbookJobLocally(fromLocal).then(() => {
+        setActiveEbookJobId(fromLocal.jobId);
+      }).catch((err) => {
+        console.warn("[EbookPipeline] Could not migrate the saved job from localStorage:", err);
+      });
+      return;
+    }
 
     // IndexedDB fallback
     const savedId = localStorage.getItem(JOB_STORAGE_KEY);
@@ -3650,7 +3659,11 @@ export function EbookPipeline({
     }
     const jobId = resume?.jobId ?? jobIdRef.current;
     jobIdRef.current = jobId;
-    localStorage.setItem(JOB_STORAGE_KEY, jobId);
+    try {
+      setActiveEbookJobId(jobId);
+    } catch (err) {
+      addLog(`⚠ Could not update the active ebook job pointer: ${err instanceof Error ? err.message : "unknown error"}`);
+    }
 
     const now = new Date().toISOString();
     const acc: EbookJobState = resume
@@ -3698,15 +3711,8 @@ export function EbookPipeline({
       const persistableAcc = sanitizeJobStateForPersistence({ ...acc });
       savedJobRef.current = { ...persistableAcc };
       onJobStateChange?.({ ...persistableAcc });
-      // Primary: localStorage (synchronous, always available)
-      try { 
-        localStorage.setItem(JOB_STATE_KEY, JSON.stringify(persistableAcc)); 
-      } catch (err) {
-        addLog(`⚠ localStorage checkpoint failed: ${err instanceof Error ? err.message : 'quota exceeded'}`);
-      }
-      // Secondary: IndexedDB
-      try { 
-        await saveEbookJob({ ...persistableAcc }); 
+      try {
+        await saveEbookJob({ ...persistableAcc });
       } catch (err) {
         addLog(`⚠ IndexedDB checkpoint failed: ${err instanceof Error ? err.message : 'unknown error'}`);
       }
@@ -4976,9 +4982,8 @@ export function EbookPipeline({
       acc.errorLog = logRef.current;
       acc.updatedAt = new Date().toISOString();
       const persistableFailure = sanitizeJobStateForPersistence({ ...acc });
-      try { 
-        localStorage.setItem(JOB_STATE_KEY, JSON.stringify(persistableFailure));
-        await saveEbookJob({ ...persistableFailure }); 
+      try {
+        await saveEbookJob({ ...persistableFailure });
       } catch (err) {
         addLog(`⚠ Front matter save failed: ${err instanceof Error ? err.message : 'unknown error'}`);
       }

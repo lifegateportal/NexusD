@@ -9,6 +9,8 @@ import type { EbookJobState } from "@/lib/schemas/ebook";
 const DB_NAME = "nexus-ebook-jobs";
 const STORE_NAME = "jobs";
 const DB_VERSION = 1;
+const ACTIVE_JOB_KEY = "nexus_ebook_current_job";
+const LEGACY_JOB_STATE_KEY = "nexus_ebook_job_state";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -21,21 +23,7 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveEbookJob(state: EbookJobState, retries = 2): Promise<void> {
-  // Await the remote write so checkpoints cannot complete out of order.
-  try {
-    const response = await fetch(`/api/ebook/jobs/${state.jobId}/checkpoint`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(state),
-    });
-    if (!response.ok) {
-      console.error(`Checkpoint sync failed (${response.status})`);
-    }
-  } catch (err) {
-    console.error("Checkpoint sync failed:", err);
-  }
-
+export async function saveEbookJobLocally(state: EbookJobState, retries = 2): Promise<void> {
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const db = await openDb();
@@ -56,6 +44,30 @@ export async function saveEbookJob(state: EbookJobState, retries = 2): Promise<v
       await new Promise(r => setTimeout(r, 100 * (attempt + 1)));
     }
   }
+}
+
+export async function saveEbookJob(state: EbookJobState, retries = 2): Promise<void> {
+  // Await the remote write so checkpoints cannot complete out of order.
+  try {
+    const response = await fetch(`/api/ebook/jobs/${state.jobId}/checkpoint`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(state),
+    });
+    if (!response.ok) {
+      console.error(`Checkpoint sync failed (${response.status})`);
+    }
+  } catch (err) {
+    console.error("Checkpoint sync failed:", err);
+  }
+
+  await saveEbookJobLocally(state, retries);
+}
+
+export function setActiveEbookJobId(jobId: string): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(LEGACY_JOB_STATE_KEY);
+  localStorage.setItem(ACTIVE_JOB_KEY, jobId);
 }
 
 export async function getEbookJob(jobId: string): Promise<EbookJobState | null> {
