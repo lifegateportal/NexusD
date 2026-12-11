@@ -10,6 +10,22 @@ This static site displays the existing public library at `https://nexusdirector.
 
 The NexusDirector `/library` route must remain available for the frame. Do not redirect that route to this static site, or it will create a loop.
 
+## Deploy on push
+
+The GitHub Actions workflow at `.github/workflows/deploy-pjdl.yml` builds this static site and uploads it to the existing EpicGlobal static project when changes under `public-library/` are pushed to `main`. It does not change PJDL.NET DNS or modify the NexusDirector library app.
+
+Before enabling it, add these values in the GitHub repository under **Settings → Secrets and variables → Actions**:
+
+- Repository variable `EPICGLOBAL_PROJECT_NAME`: the exact slug of the existing EpicGlobal static project that serves PJDL.NET.
+- Repository secret `EPICGLOBAL_ORCHESTRATOR_API_KEY`: the EpicGlobal orchestrator API key.
+- Optional repository variable `EPICGLOBAL_API_URL`: defaults to `https://api.epicglobal.app`.
+
+The workflow refuses to deploy without the project slug and API key. The EpicGlobal upload replaces that project's static files, so confirm the slug is the PJDL.NET wrapper project before the first push. The custom domain must already point to that EpicGlobal project.
+
+## Install on a phone or tablet
+
+The `Install app` button prompts installation in browsers that support it. On iPhone or iPad, it shows the Safari steps: open **Share**, then choose **Add to Home Screen**. The installed app opens this wrapper in standalone mode. Its service worker caches the wrapper shell, bundled assets, and icons; the library itself still needs an internet connection.
+
 ## Local development
 
 ```sh

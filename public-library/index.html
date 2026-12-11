@@ -2,39 +2,67 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#090d12" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#020617" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PJDL Library" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="Browse books, videos, FAQs, and reading resources in the public library." />
+    <link rel="icon" type="image/svg+xml" href="/icons/pjdl.svg" />
+    <link rel="apple-touch-icon" href="/icons/pjdl-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Public Library</title>
-    <style>
-      * { box-sizing: border-box; }
-      html, body, main { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-      body { background: #090d12; color: #e2e8f0; font: 16px system-ui, sans-serif; }
-      iframe { display: block; width: 100%; height: 100%; border: 0; background: #090d12; }
-      #loading { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; }
-      #loading[hidden] { display: none; }
-      #loading a { color: #67e8f9; }
-      #loading p { margin: 0; }
-    </style>
   </head>
   <body>
-    <main>
-      <iframe
-        id="public-library"
-        src="https://nexusdirector.epicglobal.app/library"
-        title="Public Library"
-        allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
-        allowfullscreen
-      ></iframe>
-      <div id="loading" role="status">
-        <p>Loading the public library…</p>
-        <p><a href="https://nexusdirector.epicglobal.app/library">Open the library directly</a></p>
+    <div id="app-shell">
+      <header class="app-header">
+        <div class="brand-mark"><img src="/icons/pjdl.svg" alt="" /></div>
+        <div class="brand-copy">
+          <strong>PJDL</strong>
+          <span>Public Library</span>
+        </div>
+        <button id="install-app" class="install-button" type="button">Install app</button>
+      </header>
+
+      <main class="library-frame">
+        <iframe
+          id="public-library"
+          title="PJDL Public Library"
+          allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+          allowfullscreen
+        ></iframe>
+        <div id="loading" role="status" aria-live="polite">
+          <p id="loading-message">Connecting to PJDL Library...</p>
+          <p><a id="direct-link" href="https://nexusdirector.epicglobal.app/library" target="_blank" rel="noreferrer">Open the library directly</a></p>
+        </div>
+      </main>
+
+      <nav class="app-toolbar" aria-label="Library actions">
+        <button id="reload-library" type="button" aria-label="Reload library" title="Reload library">
+          <i data-lucide="rotate-cw" aria-hidden="true"></i>
+          <span>Reload</span>
+        </button>
+        <button id="share-library" type="button" aria-label="Share library" title="Share library">
+          <i data-lucide="share-2" aria-hidden="true"></i>
+          <span>Share</span>
+        </button>
+        <a id="open-library" href="https://nexusdirector.epicglobal.app/library" target="_blank" rel="noreferrer" aria-label="Open library in a new tab" title="Open library in a new tab">
+          <i data-lucide="external-link" aria-hidden="true"></i>
+          <span>Open site</span>
+        </a>
+      </nav>
+      <p id="action-status" class="visually-hidden" aria-live="polite"></p>
+
+      <div id="install-help" class="install-help" hidden>
+        <div class="install-backdrop" data-close-install></div>
+        <section class="install-dialog" role="dialog" aria-modal="true" aria-labelledby="install-title" aria-describedby="install-instructions">
+          <h1 id="install-title">Add PJDL to your Home Screen</h1>
+          <p id="install-instructions"></p>
+          <button id="close-install-help" class="close-button" type="button">Close</button>
+        </section>
       </div>
-    </main>
-    <script>
-      const frame = document.getElementById("public-library");
-      const loading = document.getElementById("loading");
-      frame.addEventListener("load", () => { loading.hidden = true; });
-    </script>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

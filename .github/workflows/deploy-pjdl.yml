@@ -1,0 +1,95 @@
+name: Deploy PJDL public library
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "public-library/**"
+      - ".github/workflows/deploy-pjdl.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pjdl-static-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      EPICGLOBAL_API_URL: ${{ vars.EPICGLOBAL_API_URL || 'https://api.epicglobal.app' }}
+      EPICGLOBAL_PROJECT_NAME: ${{ vars.EPICGLOBAL_PROJECT_NAME }}
+      EPICGLOBAL_ORCHESTRATOR_API_KEY: ${{ secrets.EPICGLOBAL_ORCHESTRATOR_API_KEY }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: public-library/package-lock.json
+
+      - name: Validate deployment settings
+        shell: bash
+        run: |
+          if [[ -z "$EPICGLOBAL_PROJECT_NAME" ]]; then
+            echo "::error::Set the EPICGLOBAL_PROJECT_NAME repository variable to the existing PJDL static project slug."
+            exit 1
+          fi
+          if [[ ! "$EPICGLOBAL_PROJECT_NAME" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]; then
+            echo "::error::EPICGLOBAL_PROJECT_NAME must be a lowercase EpicGlobal project slug."
+            exit 1
+          fi
+          if [[ -z "$EPICGLOBAL_ORCHESTRATOR_API_KEY" ]]; then
+            echo "::error::Set the EPICGLOBAL_ORCHESTRATOR_API_KEY repository secret."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci --prefix public-library
+
+      - name: Build static wrapper
+        run: npm --prefix public-library run build
+
+      - name: Validate and package static output
+        shell: bash
+        run: |
+          test -s public-library/dist/index.html
+          test -s public-library/dist/manifest.webmanifest
+          test -s public-library/dist/sw.js
+          cd public-library/dist
+          zip -q -r "$RUNNER_TEMP/pjdl-public-library.zip" .
+
+      - name: Upload static wrapper to EpicGlobal
+        shell: bash
+        run: |
+          response="$(curl --fail-with-body --silent --show-error --max-time 180 \
+            -H "x-api-key: $EPICGLOBAL_ORCHESTRATOR_API_KEY" \
+            -F "projectName=$EPICGLOBAL_PROJECT_NAME" \
+            -F "file=@$RUNNER_TEMP/pjdl-public-library.zip;type=application/zip" \
+            "${EPICGLOBAL_API_URL%/}/api/orchestrator/upload")"
+          printf '%s' "$response" | node -e '
+            let body = "";
+            process.stdin.setEncoding("utf8");
+            process.stdin.on("data", (chunk) => { body += chunk; });
+            process.stdin.on("end", () => {
+              try {
+                const result = JSON.parse(body);
+                const expectedHost = `${process.env.EPICGLOBAL_PROJECT_NAME}.epicglobal.app`;
+                const deployedUrl = new URL(result.url);
+                if (result.success !== true || deployedUrl.protocol !== "https:" || deployedUrl.hostname !== expectedHost) {
+                  throw new Error();
+                }
+                console.log(`Deployed PJDL wrapper: ${deployedUrl.toString()}`);
+              } catch {
+                console.error("EpicGlobal returned an unsuccessful or unexpected deployment response.");
+                process.exitCode = 1;
+              }
+            });
+          '

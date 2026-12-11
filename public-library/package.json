@@ -8,7 +8,7 @@
     "build": "vite build"
   },
   "dependencies": {
-    "zod": "^3.25.76"
+    "lucide": "^1.89.0"
   },
   "devDependencies": {
     "vite": "^6.4.1"
