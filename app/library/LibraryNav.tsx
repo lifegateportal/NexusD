@@ -23,7 +23,7 @@ const ACCENT_ICON: Record<LibraryBranding["accentColor"], string> = {
 export default async function LibraryNav({
   branding: providedBranding,
 }: {
-  branding?: Pick<LibraryBranding, "title" | "shortName" | "colorMode" | "accentColor" | "askLibraryEnabled" | "logoImageUrl">;
+  branding?: Pick<LibraryBranding, "title" | "shortName" | "colorMode" | "accentColor" | "askLibraryEnabled">;
 }) {
   const branding = providedBranding ?? await readLibraryBranding();
   const light = branding?.colorMode === "light";
@@ -41,10 +41,6 @@ export default async function LibraryNav({
     <>
       <aside className={`fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r px-5 py-8 lg:flex ${asideTheme}`}>
         <Link href="/library" className="mb-10 block">
-          {branding.logoImageUrl && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={branding.logoImageUrl} alt="" className="mb-4 max-h-14 max-w-full object-contain object-left" />
-          )}
           <span className={`text-[10px] font-bold uppercase tracking-[0.3em] ${accent}`}>{shortName}</span>
           <span className={`mt-1 block text-xl font-bold leading-tight ${light ? "text-slate-950" : "text-white"}`}>{title}</span>
         </Link>
@@ -75,12 +71,7 @@ export default async function LibraryNav({
             href={link.href}
             className={`flex min-h-12 min-w-20 flex-none flex-col items-center justify-center gap-0.5 px-2 text-[10px] font-semibold ${light ? "text-slate-600" : "text-slate-400"}`}
           >
-            {link.href === "/library" && branding.logoImageUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={branding.logoImageUrl} alt="" className="h-6 max-w-10 object-contain" />
-            ) : (
-              <span aria-hidden className={`text-lg leading-5 ${accent}`}>{link.icon}</span>
-            )}
+            <span aria-hidden className={`text-lg leading-5 ${accent}`}>{link.icon}</span>
             <span>{link.label}</span>
           </Link>
         ))}

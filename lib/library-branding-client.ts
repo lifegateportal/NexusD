@@ -58,21 +58,8 @@ export async function uploadLibraryCover(file: File): Promise<LibraryBranding> {
   }));
 }
 
-export async function uploadLibraryLogo(file: File): Promise<LibraryBranding> {
-  const formData = new FormData();
-  formData.set("logoImage", file);
-  return parseBrandingResponse(await fetch("/api/library/branding", {
-    method: "POST",
-    body: formData,
-  }));
-}
-
 export async function removeLibraryCover(): Promise<LibraryBranding> {
   return parseBrandingResponse(await fetch("/api/library/branding", { method: "DELETE" }));
-}
-
-export async function removeLibraryLogo(): Promise<LibraryBranding> {
-  return parseBrandingResponse(await fetch("/api/library/branding?image=logo", { method: "DELETE" }));
 }
 
 export async function fetchLibraryFeatureOptions() {

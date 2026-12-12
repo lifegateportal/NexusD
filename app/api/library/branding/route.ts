@@ -6,10 +6,8 @@ import {
   LibraryCoverValidationError,
   readLibraryBranding,
   removeLibraryCover,
-  removeLibraryLogo,
   saveLibraryAppearance,
   saveLibraryCover,
-  saveLibraryLogo,
 } from "@/lib/library-branding-store";
 import {
   LibraryAppearanceUpdateSchema,
@@ -18,6 +16,9 @@ import {
 
 export const runtime = "nodejs";
 
+const CoverFormSchema = z.object({
+  coverImage: z.instanceof(File),
+}).strict();
 const MAX_COVER_REQUEST_BYTES = 10 * 1024 * 1024 + 64 * 1024;
 
 function authConfigured(): boolean {
@@ -66,26 +67,23 @@ export async function POST(request: NextRequest) {
     );
   }
   const entries = [...formData.keys()];
-  if (entries.length !== 1 || !["coverImage", "logoImage"].includes(entries[0])) {
-    return NextResponse.json({ error: "Choose one PJDL cover or logo image to upload." }, { status: 400 });
+  if (entries.length !== 1 || entries[0] !== "coverImage") {
+    return NextResponse.json({ error: "Choose one image to upload as the PJDL cover." }, { status: 400 });
   }
-  const image = formData.get(entries[0]);
-  if (!(image instanceof File)) {
-    return NextResponse.json({ error: "Choose a PJDL cover or logo image." }, { status: 400 });
+  const input = CoverFormSchema.safeParse({ coverImage: formData.get("coverImage") });
+  if (!input.success) {
+    return NextResponse.json({ error: input.error.issues[0]?.message ?? "Choose a cover image." }, { status: 400 });
   }
 
   try {
-    const branding = entries[0] === "logoImage"
-      ? await saveLibraryLogo(image)
-      : await saveLibraryCover(image);
-    revalidatePath("/library", "layout");
+    const branding = await saveLibraryCover(input.data.coverImage);
     revalidatePath("/library");
     revalidatePath("/library/books");
     return jsonResponse(branding);
   } catch (error) {
     const status = error instanceof LibraryCoverValidationError ? 400 : 500;
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Could not upload the PJDL image." },
+      { error: error instanceof Error ? error.message : "Could not upload the PJDL cover image." },
       { status },
     );
   }
@@ -120,15 +118,10 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-export async function DELETE(request: NextRequest) {
+export async function DELETE() {
   if (!authConfigured()) return authRequiredResponse();
-  const image = request.nextUrl.searchParams.get("image") ?? "cover";
-  if (image !== "cover" && image !== "logo") {
-    return NextResponse.json({ error: "Choose either the PJDL cover or logo image." }, { status: 400 });
-  }
   try {
-    const branding = image === "logo" ? await removeLibraryLogo() : await removeLibraryCover();
-    revalidatePath("/library", "layout");
+    const branding = await removeLibraryCover();
     revalidatePath("/library");
     revalidatePath("/library/books");
     return jsonResponse(branding);

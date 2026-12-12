@@ -24,7 +24,6 @@ jobs:
       EPICGLOBAL_API_URL: ${{ vars.EPICGLOBAL_API_URL || 'https://api.epicglobal.app' }}
       EPICGLOBAL_PROJECT_NAME: ${{ vars.EPICGLOBAL_PROJECT_NAME }}
       EPICGLOBAL_ORCHESTRATOR_API_KEY: ${{ secrets.EPICGLOBAL_ORCHESTRATOR_API_KEY }}
-      VITE_LIBRARY_API_BASE: ${{ vars.PJDL_LIBRARY_API_BASE || 'https://nexusdirector.epicglobal.app' }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4

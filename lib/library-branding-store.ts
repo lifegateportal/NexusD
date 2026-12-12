@@ -12,9 +12,7 @@ export class LibraryCoverValidationError extends Error {}
 
 const BRANDING_KEY = "published/pjdl/branding.json";
 const COVER_IMAGE_PREFIX = "published/pjdl/hero-covers/";
-const LOGO_IMAGE_PREFIX = "published/pjdl/logos/";
 const MAX_COVER_BYTES = 10 * 1024 * 1024;
-const MAX_LOGO_BYTES = 5 * 1024 * 1024;
 const DEFAULT_WELCOME_SECTIONS = ["featuredSermons", "featuredShorts", "featuredBooks"] as const;
 const DEFAULT_BRANDING = LibraryBrandingSchema.parse({});
 
@@ -26,16 +24,16 @@ function getStorageConfig() {
   return { bucket: R2_BUCKET_NAME, publicUrl: R2_PUBLIC_URL };
 }
 
-function isPjdlImageUrl(value: string, publicUrl: string, prefix: string): boolean {
+function isPjdlCoverUrl(value: string, publicUrl: string): boolean {
   try {
     const publicBase = new URL(publicUrl);
-    const imageUrl = new URL(value);
-    const publicPath = `${publicBase.pathname.replace(/\/$/, "")}/${prefix}`;
-    return imageUrl.origin === publicBase.origin
-      && imageUrl.protocol === publicBase.protocol
-      && imageUrl.pathname.startsWith(publicPath)
-      && !imageUrl.search
-      && !imageUrl.hash;
+    const coverUrl = new URL(value);
+    const publicPath = `${publicBase.pathname.replace(/\/$/, "")}/${COVER_IMAGE_PREFIX}`;
+    return coverUrl.origin === publicBase.origin
+      && coverUrl.protocol === publicBase.protocol
+      && coverUrl.pathname.startsWith(publicPath)
+      && !coverUrl.search
+      && !coverUrl.hash;
   } catch {
     return false;
   }
@@ -56,11 +54,8 @@ function parseBranding(value: unknown, publicUrl?: string): LibraryBranding {
     }
   }
   const branding = LibraryBrandingSchema.parse(input);
-  if (branding.coverImageUrl && publicUrl && !isPjdlImageUrl(branding.coverImageUrl, publicUrl, COVER_IMAGE_PREFIX)) {
+  if (branding.coverImageUrl && publicUrl && !isPjdlCoverUrl(branding.coverImageUrl, publicUrl)) {
     throw new Error("The saved PJDL cover image URL is invalid.");
-  }
-  if (branding.logoImageUrl && publicUrl && !isPjdlImageUrl(branding.logoImageUrl, publicUrl, LOGO_IMAGE_PREFIX)) {
-    throw new Error("The saved PJDL logo image URL is invalid.");
   }
   return branding;
 }
@@ -112,12 +107,11 @@ export async function saveLibraryAppearance(input: unknown): Promise<LibraryBran
   return writeLibraryBranding({ ...current, ...appearance });
 }
 
-async function saveLibraryImage(file: File, kind: "cover" | "logo"): Promise<LibraryBranding> {
+export async function saveLibraryCover(file: File): Promise<LibraryBranding> {
   const storage = getStorageConfig();
-  if (!storage) throw new Error(`Configure Cloudflare R2 storage before uploading the PJDL ${kind}.`);
-  const maxBytes = kind === "cover" ? MAX_COVER_BYTES : MAX_LOGO_BYTES;
-  if (file.size < 1 || file.size > maxBytes) {
-    throw new LibraryCoverValidationError(`Choose an image file up to ${kind === "cover" ? 10 : 5} MB.`);
+  if (!storage) throw new Error("Configure Cloudflare R2 storage before uploading the PJDL cover.");
+  if (file.size < 1 || file.size > MAX_COVER_BYTES) {
+    throw new LibraryCoverValidationError("Choose an image file up to 10 MB.");
   }
 
   const parsedType = LibraryCoverImageTypeSchema.safeParse(file.type);
@@ -137,8 +131,7 @@ async function saveLibraryImage(file: File, kind: "cover" | "logo"): Promise<Lib
       && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
   if (!matchesSignature) throw new LibraryCoverValidationError("The selected file does not match its image format.");
 
-  const prefix = kind === "cover" ? COVER_IMAGE_PREFIX : LOGO_IMAGE_PREFIX;
-  const key = `${prefix}${crypto.randomUUID()}.${imageType.extension}`;
+  const key = `${COVER_IMAGE_PREFIX}${crypto.randomUUID()}.${imageType.extension}`;
   await makeR2Client().send(new PutObjectCommand({
     Bucket: storage.bucket,
     Key: key,
@@ -147,26 +140,13 @@ async function saveLibraryImage(file: File, kind: "cover" | "logo"): Promise<Lib
     CacheControl: "public, max-age=31536000, immutable",
   }));
   const current = await readLibraryBranding();
-  const imageUrl = `${storage.publicUrl.replace(/\/$/, "")}/${key}`;
-  return kind === "cover"
-    ? writeLibraryBranding({ ...current, coverImageUrl: imageUrl })
-    : writeLibraryBranding({ ...current, logoImageUrl: imageUrl });
-}
-
-export async function saveLibraryCover(file: File): Promise<LibraryBranding> {
-  return saveLibraryImage(file, "cover");
-}
-
-export async function saveLibraryLogo(file: File): Promise<LibraryBranding> {
-  return saveLibraryImage(file, "logo");
+  return writeLibraryBranding({
+    ...current,
+    coverImageUrl: `${storage.publicUrl.replace(/\/$/, "")}/${key}`,
+  });
 }
 
 export async function removeLibraryCover(): Promise<LibraryBranding> {
   const current = await readLibraryBranding();
   return writeLibraryBranding({ ...current, coverImageUrl: null });
-}
-
-export async function removeLibraryLogo(): Promise<LibraryBranding> {
-  const current = await readLibraryBranding();
-  return writeLibraryBranding({ ...current, logoImageUrl: null });
 }

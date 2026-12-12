@@ -61,12 +61,10 @@ export const LibraryBrandingSchema = z.object({
     .default(["featuredSermons", "featuredShorts", "featuredBooks", "continueReading", "newReleases", "myList", "allBooks", "topicCollections"])
     .refine((sections) => new Set(sections).size === sections.length, "Library sections must be unique."),
   coverImageUrl: z.string().url().nullable().default(null),
-  logoImageUrl: z.string().url().nullable().default(null),
 }).strict();
 
 export const LibraryAppearanceUpdateSchema = LibraryBrandingSchema.omit({
   coverImageUrl: true,
-  logoImageUrl: true,
 }).strict();
 
 export type LibraryBranding = z.infer<typeof LibraryBrandingSchema>;

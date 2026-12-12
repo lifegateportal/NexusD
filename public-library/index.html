@@ -17,30 +17,52 @@
   <body>
     <div id="app-shell">
       <header class="app-header">
-        <a id="brand-home" class="brand-link" href="#/welcome">
-          <img id="brand-logo" src="/icons/pjdl.svg" alt="PJDL" />
-          <span class="brand-copy"><strong id="brand-name">PJDL</strong><span id="brand-tagline">Public Digital Library</span></span>
-        </a>
-        <div class="header-actions">
-          <p id="connection-status" role="status" aria-live="polite"></p>
-          <button id="refresh-library" class="utility-button" type="button">Refresh</button>
-          <button id="share-library" class="utility-button" type="button">Share</button>
-          <button id="install-app" class="install-button" type="button">Install app</button>
+        <div class="brand-mark"><img src="/icons/pjdl.svg" alt="" /></div>
+        <div class="brand-copy">
+          <strong>PJDL</strong>
+          <span>Public Library</span>
         </div>
+        <button id="install-app" class="install-button" type="button">Install app</button>
       </header>
 
-      <div class="app-layout">
-        <aside id="desktop-nav" aria-label="Library sections"></aside>
-        <main id="library-main">
-          <div id="library-content" aria-live="polite">
-            <p class="loading-message">Loading your library…</p>
-          </div>
-        </main>
-      </div>
-      <nav id="mobile-nav" aria-label="Library sections"></nav>
-      <div id="dialog-root"></div>
+      <main class="library-frame">
+        <iframe
+          id="public-library"
+          title="PJDL Public Library"
+          allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+          allowfullscreen
+        ></iframe>
+        <div id="loading" role="status" aria-live="polite">
+          <p id="loading-message">Connecting to PJDL Library...</p>
+          <p><a id="direct-link" href="https://nexusdirector.epicglobal.app/library" target="_blank" rel="noreferrer">Open the library directly</a></p>
+        </div>
+      </main>
+
+      <nav class="app-toolbar" aria-label="Library actions">
+        <button id="reload-library" type="button" aria-label="Reload library" title="Reload library">
+          <i data-lucide="rotate-cw" aria-hidden="true"></i>
+          <span>Reload</span>
+        </button>
+        <button id="share-library" type="button" aria-label="Share library" title="Share library">
+          <i data-lucide="share-2" aria-hidden="true"></i>
+          <span>Share</span>
+        </button>
+        <a id="open-library" href="https://nexusdirector.epicglobal.app/library" target="_blank" rel="noreferrer" aria-label="Open library in a new tab" title="Open library in a new tab">
+          <i data-lucide="external-link" aria-hidden="true"></i>
+          <span>Open site</span>
+        </a>
+      </nav>
       <p id="action-status" class="visually-hidden" aria-live="polite"></p>
+
+      <div id="install-help" class="install-help" hidden>
+        <div class="install-backdrop" data-close-install></div>
+        <section class="install-dialog" role="dialog" aria-modal="true" aria-labelledby="install-title" aria-describedby="install-instructions">
+          <h1 id="install-title">Add PJDL to your Home Screen</h1>
+          <p id="install-instructions"></p>
+          <button id="close-install-help" class="close-button" type="button">Close</button>
+        </section>
+      </div>
     </div>
-    <script type="module" src="/src/library.ts"></script>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
