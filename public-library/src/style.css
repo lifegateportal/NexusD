@@ -29,6 +29,30 @@ body {
 
 button, a { font: inherit; }
 
+.home-install-link {
+  position: fixed;
+  z-index: 4;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  display: inline-flex;
+  min-width: 48px;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #1a1407;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.home-install-link:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
 #app-shell {
   display: block;
   height: 100dvh;
@@ -146,6 +170,7 @@ body.install-mode .library-frame { height: auto; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
 
 @media (min-width: 720px) {
+  .home-install-link { top: 16px; right: 24px; }
   body.install-mode #app-shell { grid-template-rows: calc(64px + env(safe-area-inset-top)) minmax(0, 1fr) calc(76px + env(safe-area-inset-bottom)); }
   body.install-mode .app-header { padding-right: 28px; padding-left: 28px; }
   body.install-mode .app-toolbar { justify-content: center; grid-template-columns: repeat(2, minmax(100px, 140px)); }

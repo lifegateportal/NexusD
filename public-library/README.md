@@ -24,7 +24,7 @@ The workflow refuses to deploy without the project slug and API key. The EpicGlo
 
 ## Install on a phone or tablet
 
-To install PJDL, open `/install/` and use its **Install app** button. On iPhone or iPad, it shows the Safari steps: open **Share**, then choose **Add to Home Screen**. The installed app launches `/install/` in standalone mode. Its service worker caches both pages, bundled assets, and icons; the library itself still needs an internet connection.
+To install PJDL, click **Install PJDL** on the home page to open `/install/`, then use its **Install app** button. Android Chrome can show its native install prompt; when manual steps are needed, the page explains where to find **Install app** or **Add to Home screen** in Chrome's menu. On iPhone or iPad, it shows the Safari steps: open **Share**, then choose **Add to Home Screen**. The installed app launches `/install/` in standalone mode. Its service worker caches both pages, bundled assets, and icons; the library itself still needs an internet connection.
 
 ## Local development
 

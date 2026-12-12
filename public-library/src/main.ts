@@ -48,11 +48,22 @@ function closeInstallDialog() {
 }
 
 function showInstallInstructions() {
-  const isAppleTouchDevice = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+  const userAgent = navigator.userAgent;
+  const isAppleTouchDevice = /iPhone|iPad|iPod/i.test(userAgent)
     || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  installInstructionsElement.textContent = isAppleTouchDevice
-    ? "In Safari, tap Share, then choose Add to Home Screen."
-    : "Open your browser menu and choose Install app or Add to Home Screen.";
+  const isAndroidChrome = /Android/i.test(userAgent)
+    && /Chrome\/\d+/i.test(userAgent)
+    && !/(EdgA|OPR|SamsungBrowser)/i.test(userAgent);
+  const isAndroid = /Android/i.test(userAgent);
+  let instructions = "Open your browser menu and choose Install app or Add to Home Screen.";
+  if (isAppleTouchDevice) {
+    instructions = "In Safari, tap Share, then choose Add to Home Screen.";
+  } else if (isAndroidChrome) {
+    instructions = "In Google Chrome, tap ⋮, then choose Install app. If that option isn't available, choose Add to Home screen.";
+  } else if (isAndroid) {
+    instructions = "Open your browser menu (⋮) and choose Install app or Add to Home screen.";
+  }
+  installInstructionsElement.textContent = instructions;
   installHelpElement.hidden = false;
   closeInstallHelpButton.focus();
 }
