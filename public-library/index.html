@@ -12,6 +12,7 @@
     <link rel="icon" type="image/svg+xml" href="/icons/pjdl.svg" />
     <link rel="apple-touch-icon" href="/icons/pjdl-180.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://nexusdirector.epicglobal.app" crossorigin />
     <title>Public Library</title>
   </head>
   <body>
@@ -34,7 +35,6 @@
         ></iframe>
         <div id="loading" role="status" aria-live="polite">
           <p id="loading-message">Connecting to PJDL Library...</p>
-          <p><a id="direct-link" href="https://nexusdirector.epicglobal.app/library" target="_blank" rel="noreferrer">Open the library directly</a></p>
         </div>
       </main>
 
@@ -47,10 +47,6 @@
           <i data-lucide="share-2" aria-hidden="true"></i>
           <span>Share</span>
         </button>
-        <a id="open-library" href="https://nexusdirector.epicglobal.app/library" target="_blank" rel="noreferrer" aria-label="Open library in a new tab" title="Open library in a new tab">
-          <i data-lucide="external-link" aria-hidden="true"></i>
-          <span>Open site</span>
-        </a>
       </nav>
       <p id="action-status" class="visually-hidden" aria-live="polite"></p>
 

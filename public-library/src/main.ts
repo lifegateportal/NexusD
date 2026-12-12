@@ -1,11 +1,9 @@
 import "./style.css";
-import { createIcons, ExternalLink, RotateCw, Share2 } from "lucide";
+import { createIcons, RotateCw, Share2 } from "lucide";
 
 const frame = document.querySelector<HTMLIFrameElement>("#public-library");
 const loading = document.querySelector<HTMLElement>("#loading");
 const loadingMessage = document.querySelector<HTMLElement>("#loading-message");
-const directLink = document.querySelector<HTMLAnchorElement>("#direct-link");
-const openLibrary = document.querySelector<HTMLAnchorElement>("#open-library");
 const installButton = document.querySelector<HTMLButtonElement>("#install-app");
 const installHelp = document.querySelector<HTMLElement>("#install-help");
 const installInstructions = document.querySelector<HTMLElement>("#install-instructions");
@@ -15,7 +13,7 @@ const shareButton = document.querySelector<HTMLButtonElement>("#share-library");
 const actionStatus = document.querySelector<HTMLElement>("#action-status");
 
 if (
-  !frame || !loading || !loadingMessage || !directLink || !openLibrary || !installButton
+  !frame || !loading || !loadingMessage || !installButton
   || !installHelp || !installInstructions || !closeInstallHelp || !reloadButton || !shareButton || !actionStatus
 ) {
   throw new Error("The public library preview shell is incomplete.");
@@ -28,14 +26,11 @@ const installHelpElement = installHelp!;
 const installInstructionsElement = installInstructions!;
 const closeInstallHelpButton = closeInstallHelp!;
 
-createIcons({ icons: { RotateCw, Share2, ExternalLink } });
+createIcons({ icons: { RotateCw, Share2 } });
 
 const libraryUrl = import.meta.env.DEV
   ? "/library"
   : "https://nexusdirector.epicglobal.app/library";
-
-directLink.href = libraryUrl;
-openLibrary.href = libraryUrl;
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
