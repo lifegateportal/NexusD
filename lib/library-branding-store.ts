@@ -12,6 +12,7 @@ export class LibraryCoverValidationError extends Error {}
 
 const BRANDING_KEY = "published/pjdl/branding.json";
 const COVER_IMAGE_PREFIX = "published/pjdl/hero-covers/";
+const LOGO_IMAGE_PREFIX = "published/pjdl/logos/";
 const MAX_COVER_BYTES = 10 * 1024 * 1024;
 const DEFAULT_WELCOME_SECTIONS = ["featuredSermons", "featuredShorts", "featuredBooks"] as const;
 const DEFAULT_BRANDING = LibraryBrandingSchema.parse({});
@@ -24,16 +25,16 @@ function getStorageConfig() {
   return { bucket: R2_BUCKET_NAME, publicUrl: R2_PUBLIC_URL };
 }
 
-function isPjdlCoverUrl(value: string, publicUrl: string): boolean {
+function isPjdlImageUrl(value: string, publicUrl: string, prefix: string): boolean {
   try {
     const publicBase = new URL(publicUrl);
-    const coverUrl = new URL(value);
-    const publicPath = `${publicBase.pathname.replace(/\/$/, "")}/${COVER_IMAGE_PREFIX}`;
-    return coverUrl.origin === publicBase.origin
-      && coverUrl.protocol === publicBase.protocol
-      && coverUrl.pathname.startsWith(publicPath)
-      && !coverUrl.search
-      && !coverUrl.hash;
+    const imageUrl = new URL(value);
+    const publicPath = `${publicBase.pathname.replace(/\/$/, "")}/${prefix}`;
+    return imageUrl.origin === publicBase.origin
+      && imageUrl.protocol === publicBase.protocol
+      && imageUrl.pathname.startsWith(publicPath)
+      && !imageUrl.search
+      && !imageUrl.hash;
   } catch {
     return false;
   }
@@ -54,8 +55,11 @@ function parseBranding(value: unknown, publicUrl?: string): LibraryBranding {
     }
   }
   const branding = LibraryBrandingSchema.parse(input);
-  if (branding.coverImageUrl && publicUrl && !isPjdlCoverUrl(branding.coverImageUrl, publicUrl)) {
+  if (branding.coverImageUrl && publicUrl && !isPjdlImageUrl(branding.coverImageUrl, publicUrl, COVER_IMAGE_PREFIX)) {
     throw new Error("The saved PJDL cover image URL is invalid.");
+  }
+  if (branding.logoImageUrl && publicUrl && !isPjdlImageUrl(branding.logoImageUrl, publicUrl, LOGO_IMAGE_PREFIX)) {
+    throw new Error("The saved PJDL logo image URL is invalid.");
   }
   return branding;
 }

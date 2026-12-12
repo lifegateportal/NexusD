@@ -23,7 +23,7 @@ const ACCENT_ICON: Record<LibraryBranding["accentColor"], string> = {
 export default async function LibraryNav({
   branding: providedBranding,
 }: {
-  branding?: Pick<LibraryBranding, "title" | "shortName" | "colorMode" | "accentColor" | "askLibraryEnabled">;
+  branding?: Pick<LibraryBranding, "title" | "shortName" | "colorMode" | "accentColor" | "askLibraryEnabled" | "logoImageUrl">;
 }) {
   const branding = providedBranding ?? await readLibraryBranding();
   const light = branding?.colorMode === "light";
@@ -40,9 +40,19 @@ export default async function LibraryNav({
   return (
     <>
       <aside className={`fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r px-5 py-8 lg:flex ${asideTheme}`}>
-        <Link href="/library" className="mb-10 block">
-          <span className={`text-[10px] font-bold uppercase tracking-[0.3em] ${accent}`}>{shortName}</span>
-          <span className={`mt-1 block text-xl font-bold leading-tight ${light ? "text-slate-950" : "text-white"}`}>{title}</span>
+        <Link href="/library" className={`mb-10 flex ${branding.logoImageUrl ? "items-center gap-3" : "flex-col"}`}>
+          {branding.logoImageUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={branding.logoImageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg object-contain" />
+          )}
+          <span className="min-w-0">
+            {!branding.logoImageUrl && (
+              <span className={`text-[10px] font-bold uppercase tracking-[0.3em] ${accent}`}>{shortName}</span>
+            )}
+            <span className={`block font-bold leading-tight ${branding.logoImageUrl ? "text-base" : "mt-1 text-xl"} ${light ? "text-slate-950" : "text-white"}`}>
+              {title}
+            </span>
+          </span>
         </Link>
         <nav aria-label="Pastor Josh Digital Library navigation" className="space-y-2">
           {visibleLinks.map((link) => (
@@ -71,7 +81,12 @@ export default async function LibraryNav({
             href={link.href}
             className={`flex min-h-12 min-w-20 flex-none flex-col items-center justify-center gap-0.5 px-2 text-[10px] font-semibold ${light ? "text-slate-600" : "text-slate-400"}`}
           >
-            <span aria-hidden className={`text-lg leading-5 ${accent}`}>{link.icon}</span>
+            {link.href === "/library" && branding.logoImageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={branding.logoImageUrl} alt="" className="h-6 max-w-10 object-contain" />
+            ) : (
+              <span aria-hidden className={`text-lg leading-5 ${accent}`}>{link.icon}</span>
+            )}
             <span>{link.label}</span>
           </Link>
         ))}
