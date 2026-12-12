@@ -1,5 +1,6 @@
-const CACHE_NAME = "pjdl-shell-v1";
-const APP_SHELL = [
+const CACHE_NAME = "pjdl-shell-v2";
+const NAVIGATION_SHELL = ["/", "/install/"];
+const STATIC_APP_SHELL = [
   "/manifest.webmanifest",
   "/icons/pjdl.svg",
   "/icons/pjdl-180.png",
@@ -8,15 +9,19 @@ const APP_SHELL = [
 ];
 
 async function precacheAppShell() {
-  const shellResponse = await fetch("/");
-  if (!shellResponse.ok) throw new Error("Could not cache the PJDL app shell.");
-
-  const shellHtml = await shellResponse.clone().text();
-  const bundledAssets = [...shellHtml.matchAll(/(?:src|href)="(\/assets\/[^\"]+)"/g)]
-    .map((match) => match[1]);
+  const shellResponses = await Promise.all(NAVIGATION_SHELL.map(async (path) => {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`Could not cache the PJDL app shell at ${path}.`);
+    return { path, response };
+  }));
+  const bundledAssets = (await Promise.all(shellResponses.map(async ({ response }) => {
+    const shellHtml = await response.clone().text();
+    return [...shellHtml.matchAll(/(?:src|href)="(\/assets\/[^\"]+)"/g)]
+      .map((match) => match[1]);
+  }))).flat();
   const cache = await caches.open(CACHE_NAME);
-  await cache.put("/", shellResponse);
-  await cache.addAll([...APP_SHELL, ...bundledAssets]);
+  await Promise.all(shellResponses.map(({ path, response }) => cache.put(path, response)));
+  await cache.addAll([...STATIC_APP_SHELL, ...bundledAssets]);
 }
 
 self.addEventListener("install", (event) => {
@@ -44,11 +49,11 @@ self.addEventListener("fetch", (event) => {
         const response = await fetch(request);
         if (response.ok) {
           const cache = await caches.open(CACHE_NAME);
-          await cache.put("/", response.clone());
+          await cache.put(request, response.clone());
         }
         return response;
       } catch {
-        return (await caches.match("/")) || Response.error();
+        return (await caches.match(request)) || (await caches.match("/")) || Response.error();
       }
     })());
     return;

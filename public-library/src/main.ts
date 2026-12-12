@@ -12,6 +12,9 @@ const reloadButton = document.querySelector<HTMLButtonElement>("#reload-library"
 const shareButton = document.querySelector<HTMLButtonElement>("#share-library");
 const actionStatus = document.querySelector<HTMLElement>("#action-status");
 
+const installRoute = window.location.pathname.replace(/\/+$/, "") === "/install";
+document.body.classList.toggle("install-mode", installRoute);
+
 if (
   !frame || !loading || !loadingMessage || !installButton
   || !installHelp || !installInstructions || !closeInstallHelp || !reloadButton || !shareButton || !actionStatus

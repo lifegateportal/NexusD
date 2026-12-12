@@ -1,11 +1,11 @@
 # EpicGlobal Public Library
 
-This static site displays the existing public library at `https://nexusdirector.epicglobal.app/library` in a full-screen frame. The original library UI, reader, navigation, and API-backed features remain on the DigitalOcean NexusDirector deployment; this project does not make a reduced duplicate.
+Normal visits to this static site display the existing public library at `https://nexusdirector.epicglobal.app/library` in a full-screen frame. The branded install experience is available at `/install/`; installing PJDL launches that experience from the Home Screen. The original library UI, reader, navigation, and API-backed features remain on the DigitalOcean NexusDirector deployment.
 
 ## Deploy through Nexus Code
 
 1. Import the contents of this directory as a Nexus Code project named `Public Library`.
-2. Select **Static Site** and deploy. The project includes `package.json`, `package-lock.json`, and a Vite build that emits the static `dist/index.html`.
+2. Select **Static Site** and deploy. The Vite build emits the normal browsing page at `dist/index.html` and the optional install experience at `dist/install/index.html`.
 3. Use the EpicGlobal URL shown in deployment status as the public library address.
 
 The NexusDirector `/library` route must remain available for the frame. Do not redirect that route to this static site, or it will create a loop.
@@ -24,7 +24,7 @@ The workflow refuses to deploy without the project slug and API key. The EpicGlo
 
 ## Install on a phone or tablet
 
-The `Install app` button prompts installation in browsers that support it. On iPhone or iPad, it shows the Safari steps: open **Share**, then choose **Add to Home Screen**. The installed app opens this wrapper in standalone mode. Its service worker caches the wrapper shell, bundled assets, and icons; the library itself still needs an internet connection.
+To install PJDL, open `/install/` and use its **Install app** button. On iPhone or iPad, it shows the Safari steps: open **Share**, then choose **Add to Home Screen**. The installed app launches `/install/` in standalone mode. Its service worker caches both pages, bundled assets, and icons; the library itself still needs an internet connection.
 
 ## Local development
 

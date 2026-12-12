@@ -1,9 +1,9 @@
 {
-  "id": "/",
+  "id": "/install/",
   "name": "PJDL Public Library",
   "short_name": "PJDL",
   "description": "Books, videos, pastoral answers, and reading resources.",
-  "start_url": "/",
+  "start_url": "/install/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#020617" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PJDL Library" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="description" content="Browse books, videos, FAQs, and reading resources in the public library." />
+    <link rel="icon" type="image/svg+xml" href="/icons/pjdl.svg" />
+    <link rel="apple-touch-icon" href="/icons/pjdl-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://nexusdirector.epicglobal.app" crossorigin />
+    <title>Install PJDL</title>
+  </head>
+  <body>
+    <div id="app-shell">
+      <header class="app-header">
+        <div class="brand-mark"><img src="/icons/pjdl.svg" alt="" /></div>
+        <div class="brand-copy">
+          <strong>PJDL</strong>
+          <span>Public Library</span>
+        </div>
+        <button id="install-app" class="install-button" type="button">Install app</button>
+      </header>
+
+      <main class="library-frame">
+        <iframe
+          id="public-library"
+          title="PJDL Public Library"
+          allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+          allowfullscreen
+        ></iframe>
+        <div id="loading" role="status" aria-live="polite">
+          <p id="loading-message">Connecting to PJDL Library...</p>
+        </div>
+      </main>
+
+      <nav class="app-toolbar" aria-label="Library actions">
+        <button id="reload-library" type="button" aria-label="Reload library" title="Reload library">
+          <i data-lucide="rotate-cw" aria-hidden="true"></i>
+          <span>Reload</span>
+        </button>
+        <button id="share-library" type="button" aria-label="Share library" title="Share library">
+          <i data-lucide="share-2" aria-hidden="true"></i>
+          <span>Share</span>
+        </button>
+      </nav>
+      <p id="action-status" class="visually-hidden" aria-live="polite"></p>
+
+      <div id="install-help" class="install-help" hidden>
+        <div class="install-backdrop" data-close-install></div>
+        <section class="install-dialog" role="dialog" aria-modal="true" aria-labelledby="install-title" aria-describedby="install-instructions">
+          <h1 id="install-title">Add PJDL to your Home Screen</h1>
+          <p id="install-instructions"></p>
+          <button id="close-install-help" class="close-button" type="button">Close</button>
+        </section>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
