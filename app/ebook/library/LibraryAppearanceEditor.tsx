@@ -8,9 +8,11 @@ import {
 } from "@/lib/schemas/library-branding";
 import {
   removeLibraryCover,
+  removeLibraryLogo,
   fetchLibraryFeatureOptions,
   saveLibraryAppearance,
   uploadLibraryCover,
+  uploadLibraryLogo,
 } from "@/lib/library-branding-client";
 
 const SECTION_OPTIONS = [
@@ -158,6 +160,47 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
       router.refresh();
     } catch (removeError) {
       setError(removeError instanceof Error ? removeError.message : "Could not remove the PJDL cover image.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleLogoChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!COVER_IMAGE_TYPES.includes(file.type) || file.size < 1 || file.size > 5 * 1024 * 1024) {
+      setError("Choose a JPEG, PNG, or WebP logo up to 5 MB.");
+      setNotice("");
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const saved = await uploadLibraryLogo(file);
+      setBranding((current) => ({ ...current, logoImageUrl: saved.logoImageUrl }));
+      setNotice("PJDL logo uploaded and saved.");
+      router.refresh();
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : "Could not upload the PJDL logo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveLogo() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const saved = await removeLibraryLogo();
+      setBranding((current) => ({ ...current, logoImageUrl: saved.logoImageUrl }));
+      setNotice("PJDL logo removed.");
+      router.refresh();
+    } catch (removeError) {
+      setError(removeError instanceof Error ? removeError.message : "Could not remove the PJDL logo.");
     } finally {
       setBusy(false);
     }
@@ -533,6 +576,31 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
           </button>
           </fieldset>
         </form>
+      </section>
+
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-6">
+        <div className="mb-4">
+          <h2 className="text-xl font-bold text-white">Public library logo</h2>
+          <p className="mt-1 text-sm leading-relaxed text-slate-400">Upload the logo from the server-side appearance editor. It is saved with the PJDL branding and shown on the public library.</p>
+        </div>
+        {branding.logoImageUrl && (
+          <div className="mb-4 flex min-h-28 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 p-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={branding.logoImageUrl} alt="Current PJDL logo" className="max-h-24 max-w-full object-contain" />
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex min-h-12 cursor-pointer items-center justify-center rounded-xl border border-cyan-700 px-4 text-base font-semibold text-cyan-100">
+            {busy ? "Uploading…" : branding.logoImageUrl ? "Change logo" : "Upload logo"}
+            <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} className="sr-only" onChange={(event) => void handleLogoChange(event)} />
+          </label>
+          {branding.logoImageUrl && (
+            <button type="button" disabled={busy} onClick={() => void handleRemoveLogo()} className="min-h-12 rounded-xl border border-slate-700 px-4 text-base font-medium text-slate-200 disabled:opacity-60">
+              Remove logo
+            </button>
+          )}
+          <span className="text-xs text-slate-500">JPEG, PNG, or WebP · up to 5 MB</span>
+        </div>
       </section>
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-6">
