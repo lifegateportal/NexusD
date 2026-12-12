@@ -10,11 +10,6 @@ import { LibraryVideoCatalogSchema, isSermonClip } from "@/lib/schemas/library-v
 import { LibraryBrandingSchema } from "@/lib/schemas/library-branding";
 import { PublishedCatalogSchema } from "@/lib/schemas/published-book";
 import {
-  PublicTrailerCatalogSchema,
-  PublishedTrailerSchema,
-  TrailerSlugSchema,
-} from "@/lib/schemas/trailer";
-import {
   PublicShortCatalogSchema,
   PublishedShortProjectSchema,
   ShortSlugSchema,
@@ -26,7 +21,6 @@ const EMPTY_BOOKS = { updatedAt: new Date(0).toISOString(), books: [] };
 const EMPTY_VIDEOS = { updatedAt: new Date(0).toISOString(), videos: [], playlistOrder: [], playlistOrders: {} };
 const EMPTY_FAQS = { updatedAt: new Date(0).toISOString(), faqs: [] };
 const EMPTY_SHORTS = { updatedAt: new Date(0).toISOString(), shorts: [] };
-const EMPTY_TRAILERS = { updatedAt: new Date(0).toISOString(), trailers: [] };
 const SlugSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,159}$/);
 const PublicBookDetailSchema = z.object({
   slug: SlugSchema,
@@ -35,52 +29,17 @@ const PublicBookDetailSchema = z.object({
   authorName: z.string(),
   coverImageUrl: z.string().url().nullable(),
   authorImageUrl: z.string().url().nullable(),
-  frontMatter: z.object({
-    preface: z.string(),
-    introduction: z.string(),
-    conclusion: z.string(),
-    aboutAuthor: z.string().nullable(),
-    resourcesList: z.array(z.string()),
-    scriptureIndex: z.array(z.string()),
-    additionalSections: z.array(z.object({
-      title: z.string(),
-      content: z.string(),
-    }).strict()).optional(),
-  }).strict(),
+  introduction: z.string(),
+  aboutAuthor: z.string().nullable(),
   totalWordCount: z.number(),
   chapters: z.array(z.object({
     number: z.number(),
     title: z.string(),
-    intro: z.string(),
-    epigraph: z.string(),
     sections: z.array(z.object({ heading: z.string(), body: z.string() }).strict()),
     forwardQuestion: z.string(),
     keyTakeaways: z.array(z.string()),
     reflectionQuestions: z.array(z.string()),
   }).strict()),
-  backMatter: z.object({
-    glossary: z.array(z.object({
-      term: z.string(),
-      definition: z.string(),
-      firstAppearance: z.string(),
-    }).strict()),
-    readingGroupGuide: z.array(z.object({
-      chapterNumber: z.number(),
-      chapterTitle: z.string(),
-      questions: z.array(z.string()),
-    }).strict()),
-    recommendedResources: z.array(z.string()),
-    scriptureIndex: z.array(z.object({
-      reference: z.string(),
-      translation: z.string(),
-      chapters: z.array(z.number()),
-    }).strict()),
-    additionalSections: z.array(z.object({
-      title: z.string(),
-      content: z.string(),
-    }).strict()).optional(),
-  }).strict().nullable(),
-  narrationUrls: z.record(z.string(), z.string()).optional(),
 }).strict();
 const PublicShortDetailSchema = z.object({
   slug: ShortSlugSchema,
@@ -106,102 +65,6 @@ const PublicShortDetailSchema = z.object({
     endSeconds: z.number(),
     text: z.string(),
   }).strict()),
-  frameSlots: z.array(z.object({
-    startSeconds: z.number(),
-    endSeconds: z.number(),
-    aspectRatio: z.enum(["9:16", "4:5", "1:1", "16:9"]),
-    fit: z.enum(["cover", "contain"]),
-    backgroundMode: z.enum(["blur", "color"]),
-    backgroundColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
-    keyframes: z.array(z.object({
-      timeSeconds: z.number(),
-      x: z.number(),
-      y: z.number(),
-      zoom: z.number(),
-      fit: z.enum(["cover", "contain"]).optional(),
-    }).strict()),
-  }).strict()).min(1).max(100),
-  transcriptCuts: z.array(z.object({
-    id: z.string().uuid(),
-    segmentIndex: z.number().int(),
-    wordIndex: z.number().int(),
-    wordText: z.string(),
-    startSeconds: z.number(),
-    endSeconds: z.number(),
-  }).strict()).max(5000),
-  pauseCuts: z.array(z.object({
-    id: z.string().uuid(),
-    startSeconds: z.number(),
-    endSeconds: z.number(),
-    reason: z.string(),
-  }).strict()).max(500),
-  overlays: z.array(z.object({
-    id: z.string().uuid(),
-    type: z.enum(["text", "image", "frame"]),
-    startSeconds: z.number(),
-    endSeconds: z.number(),
-    left: z.number(),
-    top: z.number(),
-    width: z.number(),
-    height: z.number(),
-    opacity: z.number(),
-    fontSize: z.number(),
-    textColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
-    backgroundColor: z.string().regex(/^(#[0-9A-Fa-f]{6}|transparent)$/),
-    textStyle: z.enum(["plain", "headline", "lower-third", "pill"]),
-    frameStyle: z.enum(["outline", "corner-brackets", "neon"]).optional(),
-    borderColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
-    borderWidth: z.number(),
-    borderRadius: z.number(),
-    zIndex: z.number().int(),
-    text: z.string().optional(),
-    imageUrl: z.string().url().optional(),
-    imageFit: z.enum(["contain", "cover"]).optional(),
-  }).strict()).max(20),
-  brollClips: z.array(z.object({
-    id: z.string().uuid(),
-    fileName: z.string(),
-    videoUrl: z.string().url(),
-    sourceDurationSeconds: z.number(),
-    startSeconds: z.number(),
-    endSeconds: z.number(),
-    fit: z.enum(["cover", "contain"]),
-    provider: z.enum(["upload", "pexels"]),
-    providerPageUrl: z.string().url().optional(),
-    creatorName: z.string().optional(),
-    creatorUrl: z.string().url().optional(),
-    licenseName: z.string().optional(),
-    licenseUrl: z.string().url().optional(),
-  }).strict()).max(10),
-  musicTracks: z.array(z.object({
-    id: z.string().uuid(),
-    fileName: z.string(),
-    audioUrl: z.string().url(),
-    sourceDurationSeconds: z.number(),
-    startSeconds: z.number(),
-    endSeconds: z.number(),
-    volume: z.number(),
-    fadeInSeconds: z.number(),
-    fadeOutSeconds: z.number(),
-    duckUnderSpeech: z.boolean(),
-    duckVolume: z.number(),
-    provider: z.enum(["upload", "jamendo"]),
-    providerPageUrl: z.string().url().optional(),
-    creatorName: z.string().optional(),
-    creatorUrl: z.string().url().optional(),
-    licenseName: z.string().optional(),
-    licenseUrl: z.string().url().optional(),
-    commercialLicenseConfirmed: z.boolean(),
-  }).strict()).max(5),
-  captionsEnabled: z.boolean(),
-  captionPosition: z.enum(["top", "middle", "bottom"]),
-  captionSize: z.enum(["small", "medium", "large"]),
-  captionFontSize: z.number().optional(),
-  captionFontFamily: z.enum(["sans", "condensed", "rounded", "serif"]),
-  captionStyle: z.enum(["bold-box", "clean", "outline", "pill", "minimal"]),
-  captionTextColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
-  captionBackgroundColor: z.string().regex(/^(#[0-9A-Fa-f]{6}|transparent)$/),
-  captionBackgroundOpacity: z.number(),
 }).strict();
 
 async function readCatalog<T>(
@@ -264,71 +127,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = request.nextUrl;
     const bookSlug = searchParams.get("book");
     const shortSlug = searchParams.get("short");
-    const trailerSlug = searchParams.get("trailer");
-    if ([bookSlug, shortSlug, trailerSlug].filter(Boolean).length > 1) {
-      return jsonResponse({ error: "Request one library item at a time." }, 400);
-    }
-
-    if (trailerSlug) {
-      const parsedSlug = TrailerSlugSchema.safeParse(trailerSlug);
-      if (!parsedSlug.success) return jsonResponse({ error: "Invalid trailer ID." }, 400);
-      const catalog = await readCatalog(
-        "published/trailers/index.json",
-        PublicTrailerCatalogSchema,
-        EMPTY_TRAILERS,
-      );
-      if (!catalog.trailers.some((trailer) => trailer.slug === parsedSlug.data)) {
-        return jsonResponse({ error: "Published trailer not found." }, 404);
-      }
-      const trailerValue = await readStoredJson(`published/trailers/${parsedSlug.data}.json`);
-      if (trailerValue === null) return jsonResponse({ error: "Published trailer not found." }, 404);
-      const trailer = PublishedTrailerSchema.safeParse(trailerValue);
-      return trailer.success
-        ? jsonResponse({
-          trailer: {
-            slug: trailer.data.slug,
-            title: trailer.data.title,
-            sourceType: trailer.data.sourceType,
-            ...(trailer.data.videoId ? { videoId: trailer.data.videoId } : {}),
-            ...(trailer.data.videoUrl ? { videoUrl: trailer.data.videoUrl } : {}),
-            aspectRatio: trailer.data.aspectRatio,
-            moments: trailer.data.moments.map((moment) => ({
-              id: moment.id,
-              startSeconds: moment.startSeconds,
-              endSeconds: moment.endSeconds,
-              title: moment.title,
-              hook: moment.hook,
-              transitionIn: moment.transitionIn,
-              transitionOut: moment.transitionOut,
-              transitionDurationSeconds: moment.transitionDurationSeconds,
-              ...(moment.frame ? { frame: moment.frame } : {}),
-            })),
-            musicTracks: trailer.data.musicTracks.map((track) => ({
-              id: track.id,
-              fileName: track.fileName,
-              audioUrl: track.audioUrl,
-              sourceDurationSeconds: track.sourceDurationSeconds,
-              startSeconds: track.startSeconds,
-              endSeconds: track.endSeconds,
-              volume: track.volume,
-              fadeInSeconds: track.fadeInSeconds,
-              fadeOutSeconds: track.fadeOutSeconds,
-              loop: track.loop,
-              provider: track.provider,
-              providerPageUrl: track.providerPageUrl,
-              creatorName: track.creatorName,
-              creatorUrl: track.creatorUrl,
-              licenseName: track.licenseName,
-              licenseUrl: track.licenseUrl,
-            })),
-            headline: trailer.data.headline,
-            brandLine: trailer.data.brandLine,
-            callToAction: trailer.data.callToAction,
-            updatedAt: trailer.data.updatedAt,
-          },
-        })
-        : jsonResponse({ error: "The published trailer has an invalid format." }, 502);
-    }
+    if (bookSlug && shortSlug) return jsonResponse({ error: "Request one library item at a time." }, 400);
 
     if (bookSlug) {
       const parsedSlug = SlugSchema.safeParse(bookSlug);
@@ -351,28 +150,17 @@ export async function GET(request: NextRequest) {
         authorName: manifest.data.authorName,
         coverImageUrl: manifest.data.coverImageUrl ?? null,
         authorImageUrl: manifest.data.authorImageUrl ?? null,
-        frontMatter: {
-          preface: manifest.data.frontMatter.preface,
-          introduction: manifest.data.frontMatter.introduction,
-          conclusion: manifest.data.frontMatter.conclusion,
-          aboutAuthor: manifest.data.frontMatter.aboutAuthor,
-          resourcesList: manifest.data.frontMatter.resourcesList,
-          scriptureIndex: manifest.data.frontMatter.scriptureIndex,
-          additionalSections: manifest.data.frontMatter.additionalSections,
-        },
+        introduction: manifest.data.frontMatter.introduction,
+        aboutAuthor: manifest.data.frontMatter.aboutAuthor,
         totalWordCount: manifest.data.totalWordCount,
         chapters: manifest.data.chapters.map((chapter) => ({
           number: chapter.number,
           title: chapter.title,
-          intro: chapter.intro,
-          epigraph: chapter.epigraph,
           sections: chapter.sections.map(({ heading, body }) => ({ heading, body })),
           forwardQuestion: chapter.forwardQuestion,
           keyTakeaways: chapter.keyTakeaways,
           reflectionQuestions: chapter.reflectionQuestions,
         })),
-        backMatter: manifest.data.backMatter ?? null,
-        narrationUrls: manifest.data.narrationUrls,
       });
       return book.success
         ? jsonResponse({ book: book.data })
@@ -406,34 +194,18 @@ export async function GET(request: NextRequest) {
         endSeconds: publicShort.endSeconds,
         aspectRatio: publicShort.frameSlots[0]?.aspectRatio ?? "9:16",
         captions: publicShort.captions,
-        frameSlots: publicShort.frameSlots,
-        transcriptCuts: publicShort.transcriptCuts,
-        pauseCuts: publicShort.pauseCuts,
-        overlays: publicShort.overlays,
-        brollClips: publicShort.brollClips,
-        musicTracks: publicShort.musicTracks,
-        captionsEnabled: publicShort.captionsEnabled,
-        captionPosition: publicShort.captionPosition,
-        captionSize: publicShort.captionSize,
-        ...(publicShort.captionFontSize !== undefined ? { captionFontSize: publicShort.captionFontSize } : {}),
-        captionFontFamily: publicShort.captionFontFamily,
-        captionStyle: publicShort.captionStyle,
-        captionTextColor: publicShort.captionTextColor,
-        captionBackgroundColor: publicShort.captionBackgroundColor,
-        captionBackgroundOpacity: publicShort.captionBackgroundOpacity,
       });
       return short.success
         ? jsonResponse({ short: short.data })
         : jsonResponse({ error: "The published short has an invalid format." }, 502);
     }
 
-    const [branding, books, videos, shorts, faqs, trailers] = await Promise.all([
+    const [branding, books, videos, shorts, faqs] = await Promise.all([
       readLibraryBranding(),
       readPublishedBooks(),
       readCatalog("published/videos/index.json", LibraryVideoCatalogSchema, EMPTY_VIDEOS),
       readCatalog("published/shorts/index.json", PublicShortCatalogSchema, EMPTY_SHORTS),
       readCatalog("published/pastoral-qa/index.json", LibraryFaqCatalogSchema, EMPTY_FAQS),
-      readCatalog("published/trailers/index.json", PublicTrailerCatalogSchema, EMPTY_TRAILERS),
     ]);
     const parsedBranding = LibraryBrandingSchema.safeParse(branding);
     const parsedShorts = PublicShortCatalogSchema.safeParse(shorts);
@@ -447,7 +219,6 @@ export async function GET(request: NextRequest) {
       videos: { ...videos, videos: videos.videos.filter(isSermonClip) },
       shorts: parsedShorts.data,
       faqs,
-      trailers,
     });
   } catch (error) {
     console.error("Could not load PJDL public library feed:", error);

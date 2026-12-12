@@ -4,21 +4,9 @@ import {
   BookDetailSchema,
   PublicLibraryFeedSchema,
   ShortDetailSchema,
-  TrailerDetailSchema,
 } from "./contracts";
 
 const ErrorResponseSchema = z.object({ error: z.string() }).strict();
-export const AskRequestSchema = z.object({
-  query: z.string().trim().min(2).max(2000),
-  purpose: z.enum(["chat", "teaching-outline", "video-transcript", "video-teaching-outline"]),
-  scope: z.enum(["all", "books", "videos"]),
-  videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/).optional(),
-  chapter: z.object({
-    slug: z.string().trim().min(1).max(160),
-    chapterNumber: z.number().int().positive().max(200),
-  }).strict().optional(),
-}).strict();
-export type AskRequestOptions = Omit<z.infer<typeof AskRequestSchema>, "query">;
 const DEFAULT_API_ORIGIN = "https://nexusdirector.epicglobal.app";
 
 function getApiBase(): string {
@@ -83,39 +71,10 @@ export function loadShort(slug: string) {
   }).strict());
 }
 
-export function loadTrailer(slug: string) {
-  return request(`/api/library/public-feed?trailer=${encodeURIComponent(slug)}`, z.object({
-    trailer: TrailerDetailSchema,
-  }).strict());
-}
-
-export async function downloadBookEpub(slug: string): Promise<Blob> {
-  let response: Response;
-  try {
-    response = await fetch(`${getApiBase()}/api/library/books/${encodeURIComponent(slug)}/epub`, {
-      cache: "no-store",
-    });
-  } catch {
-    throw new Error("Could not connect to the PJDL library service. Check your connection and try again.");
-  }
-  if (!response.ok) {
-    let body: unknown;
-    try {
-      body = await response.json() as unknown;
-    } catch {
-      throw new Error(`The PJDL service returned an unreadable response (HTTP ${response.status}).`);
-    }
-    const parsedError = ErrorResponseSchema.safeParse(body);
-    throw new Error(parsedError.success ? parsedError.data.error : `Book download failed (HTTP ${response.status}).`);
-  }
-  return response.blob();
-}
-
-export function askLibrary(query: string, options: AskRequestOptions = { purpose: "chat", scope: "all" }) {
-  const input = AskRequestSchema.parse({ query, ...options });
+export function askLibrary(query: string) {
   return request("/api/library/ask", AskResponseSchema, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify({ query, purpose: "chat", scope: "all" }),
   });
 }
