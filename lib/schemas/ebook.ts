@@ -451,6 +451,11 @@ export const EbookJobStateSchema = z.object({
   voiceDNA: VoiceDNASchema.nullable().default(null),
   contentMap: ContentMapSchema.nullable().default(null),
   architecture: BookArchitectureSchema.nullable().default(null),
+  manifestMetadata: z.object({
+    bookTitle: z.string(),
+    subtitle: z.string(),
+    authorName: z.string(),
+  }).optional(),
   sectionAssignments: z.array(SectionAssignmentSchema).default([]),
   sections: z.array(SectionDraftSchema).default([]),
   chapters: z.array(ChapterDraftSchema).default([]),

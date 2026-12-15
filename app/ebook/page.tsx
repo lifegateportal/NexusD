@@ -109,9 +109,9 @@ function deriveManifestIdentity(job: EbookJobState, fallbackTitle?: string): {
     .find((title) => title.length > 0);
 
   return {
-    bookTitle: (job.architecture?.bookTitle || fallbackTitle || chapterTitle || "Untitled").trim(),
-    subtitle: (job.architecture?.subtitle || "A transcript-grounded teaching journey").trim(),
-    authorName: (job.architecture?.authorName || "the Author").trim(),
+    bookTitle: (job.manifestMetadata?.bookTitle ?? job.architecture?.bookTitle ?? fallbackTitle ?? chapterTitle ?? "Untitled").trim(),
+    subtitle: (job.manifestMetadata?.subtitle ?? job.architecture?.subtitle ?? "A transcript-grounded teaching journey").trim(),
+    authorName: (job.manifestMetadata?.authorName ?? job.architecture?.authorName ?? "the Author").trim(),
   };
 }
 
@@ -136,7 +136,7 @@ function buildManifestFromCompletedJob(
     allQuotes: job.contentMap?.allQuotes ?? [],
     generatedAt: job.updatedAt ?? new Date().toISOString(),
     selectedTemplate: "devotional",
-    printSpec: { trimSize: "6x9", runningHeaders: true, bleed: false, cropMarks: false, folioStyle: "center", frontMatterNumbering: "arabic", sectionOrnament: "rule" },
+    printSpec: EbookManifestSchema.shape.printSpec.parse({ trimSize: "6x9", runningHeaders: true }),
     coverImageUrl: options?.coverImageUrl ?? null,
     authorImageUrl: options?.authorImageUrl ?? null,
     narrationUrls: options?.narrationUrls,
@@ -206,7 +206,7 @@ function EbookPageClient() {
         createdAt: remoteSnapshot.createdAt,
         updatedAt: remoteSnapshot.updatedAt,
         folderId: remoteSnapshot.folderId,
-        bookTitle: remoteJob.data.architecture?.bookTitle ?? remoteSnapshot.name,
+        bookTitle: remoteJob.data.manifestMetadata?.bookTitle ?? remoteJob.data.architecture?.bookTitle ?? remoteSnapshot.name,
         chapterCount: remoteJob.data.chapters.length,
         totalWordCount: remoteJob.data.chapters.reduce((sum, chapter) => sum + (chapter.totalWordCount ?? 0), 0),
         status: remoteJob.data.status,
@@ -616,6 +616,11 @@ function EbookPageClient() {
                   authorName: ebookManifest.authorName,
                 }
               : jobState.architecture,
+            manifestMetadata: {
+              bookTitle: ebookManifest.bookTitle,
+              subtitle: ebookManifest.subtitle,
+              authorName: ebookManifest.authorName,
+            },
             updatedAt: new Date().toISOString(),
           }
         : jobState;
@@ -627,7 +632,7 @@ function EbookPageClient() {
         createdAt: existing?.createdAt ?? new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         folderId: existing?.folderId ?? folderId ?? UNFILED_FOLDER_ID,
-        bookTitle: jobState.architecture?.bookTitle ?? ebookManifest?.bookTitle ?? name,
+        bookTitle: jobState.manifestMetadata?.bookTitle ?? jobState.architecture?.bookTitle ?? ebookManifest?.bookTitle ?? name,
         chapterCount: jobState.chapters?.length ?? 0,
         totalWordCount: (jobState.chapters ?? []).reduce((s, c) => s + (c.totalWordCount ?? 0), 0),
         status: jobState.status,
@@ -970,11 +975,20 @@ function EbookPageClient() {
           authorImageUrl: fullProject.authorImageUrl ?? null,
           narrationUrls: readNarrationUrls(job.jobId),
         });
-    const publishJob = currentManifest && job.architecture
+    const publishJob = currentManifest
       ? {
           ...job,
-          architecture: {
-            ...job.architecture,
+          ...(job.architecture
+            ? {
+                architecture: {
+                  ...job.architecture,
+                  bookTitle: currentManifest.bookTitle,
+                  subtitle: currentManifest.subtitle,
+                  authorName: currentManifest.authorName,
+                },
+              }
+            : {}),
+          manifestMetadata: {
             bookTitle: currentManifest.bookTitle,
             subtitle: currentManifest.subtitle,
             authorName: currentManifest.authorName,
@@ -985,7 +999,11 @@ function EbookPageClient() {
       const res = await fetch("/api/ebook/publish", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ manifest, coverAccent: "amber" }),
+        body:    JSON.stringify({
+          manifest,
+          coverAccent: "amber",
+          ...(fullProject.publishedSlug ? { existingSlug: fullProject.publishedSlug } : {}),
+        }),
       });
       if (!res.ok) {
         const err = await res.json() as { error?: string };
@@ -1076,6 +1094,11 @@ function EbookPageClient() {
             },
           }
         : {}),
+      manifestMetadata: {
+        bookTitle: manifest.bookTitle,
+        subtitle: manifest.subtitle,
+        authorName: manifest.authorName,
+      },
       updatedAt: new Date().toISOString(),
     });
     if (!updatedJobState.success) {

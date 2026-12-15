@@ -52,6 +52,7 @@ const PublishRequestSchema = z.object({
   coverAccent:    CoverAccentSchema.default("amber"),
   coverImageUrl:  z.string().url().optional().nullable(),
   authorImageUrl: z.string().url().optional().nullable(),
+  existingSlug:  z.string().regex(/^[a-z0-9-]+$/).optional().nullable(),
 });
 
 function slugify(title: string, jobId: string): string {
@@ -62,6 +63,12 @@ function slugify(title: string, jobId: string): string {
     .slice(0, 48);
   const suffix = jobId.replace(/[^a-z0-9]/gi, "").slice(-6);
   return `${base}-${suffix}`;
+}
+
+function belongsToSlugFamily(slug: string, root: string): boolean {
+  if (slug === root) return true;
+  const suffix = slug.startsWith(`${root}-`) ? slug.slice(root.length + 1) : "";
+  return /^\d+$/.test(suffix);
 }
 
 function buildSynopsis(manifest: z.infer<typeof EbookManifestSchema>): string {
@@ -113,29 +120,56 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { manifest, coverAccent } = input;
+  const { manifest, coverAccent, existingSlug } = input;
   // Prefer image URLs passed explicitly; fall back to URLs embedded in the manifest
   const coverImageUrl  = input.coverImageUrl  ?? manifest.coverImageUrl  ?? null;
   const authorImageUrl = input.authorImageUrl ?? manifest.authorImageUrl ?? null;
   const s3   = makeS3Client(R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY);
 
-  let slug = slugify(manifest.bookTitle, manifest.jobId);
+  const baseSlug = slugify(manifest.bookTitle, manifest.jobId);
+  const jobSuffix = `-${manifest.jobId.replace(/[^a-z0-9]/gi, "").slice(-6)}`;
+  const slugRoots = new Set([baseSlug]);
+  if (existingSlug) {
+    const root = existingSlug.replace(/-\d+$/, "");
+    if (root.endsWith(jobSuffix)) slugRoots.add(root);
+    else if (existingSlug.endsWith(jobSuffix)) slugRoots.add(existingSlug);
+  }
+  const legacyMatch = (slug: string) => (
+    [...slugRoots].some((root) => belongsToSlugFamily(slug, root))
+  );
+  const isSameBook = (book: PublishedCatalog["books"][number]) => (
+    book.jobId === manifest.jobId ||
+    (book.jobId === undefined && legacyMatch(book.slug))
+  );
+  let existingCatalog: PublishedCatalog = {
+    updatedAt: new Date().toISOString(),
+    books: [],
+  };
   try {
-    // C-2 Slug Collision handling
     const getRes = await s3.send(
       new GetObjectCommand({ Bucket: R2_BUCKET_NAME, Key: "published/index.json" }),
     );
     const getRaw = await getRes.Body?.transformToString();
-    const existingCatalog = getRaw ? PublishedCatalogSchema.parse(JSON.parse(getRaw)) : { books: [] };
-    
-    let counter = 1;
-    let baseSlug = slug;
-    while (existingCatalog.books.some(b => b.slug === slug)) {
-      counter++;
-      slug = `${baseSlug}-${counter}`;
-    }
-  } catch (err) {
-    // If index.json doesn't exist, we just proceed
+    existingCatalog = getRaw
+      ? PublishedCatalogSchema.parse(JSON.parse(getRaw))
+      : { updatedAt: new Date().toISOString(), books: [] };
+  } catch {
+    // If index.json does not exist, we start a new catalog.
+  }
+  const requestedEntry = existingSlug
+    ? existingCatalog.books.find((book) => book.slug === existingSlug)
+    : undefined;
+  const requestedEntryMatches = requestedEntry && (
+    requestedEntry.jobId === manifest.jobId ||
+    (requestedEntry.jobId === undefined && legacyMatch(requestedEntry.slug))
+  );
+  let slug = requestedEntryMatches
+    ? existingSlug!
+    : existingCatalog.books.find(isSameBook)?.slug ?? baseSlug;
+  let collision = 1;
+  while (existingCatalog.books.some((book) => book.slug === slug && !isSameBook(book))) {
+    collision++;
+    slug = `${baseSlug}-${collision}`;
   }
 
   try {
@@ -155,6 +189,7 @@ export async function POST(req: NextRequest) {
     const now   = new Date().toISOString();
     const entry = PublishedBookEntrySchema.parse({
       slug,
+      jobId:          manifest.jobId,
       title:          manifest.bookTitle,
       subtitle:       manifest.subtitle,
       authorName:     manifest.authorName,
@@ -193,8 +228,8 @@ export async function POST(req: NextRequest) {
         // Index not yet created — start fresh
       }
 
-      // 4. Upsert (remove old entry for this slug, prepend new one)
-      catalog.books   = catalog.books.filter((b) => b.slug !== slug);
+      // 4. Replace this book and any legacy duplicate slugs, then prepend it.
+      catalog.books = catalog.books.filter((book) => !isSameBook(book));
       catalog.books.unshift(entry);
       catalog.updatedAt = now;
 

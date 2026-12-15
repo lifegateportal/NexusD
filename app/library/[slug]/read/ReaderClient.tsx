@@ -329,11 +329,11 @@ function renderBody(
     }
 
     // Blockquote (scripture / pull quote)
-    if (/^> /.test(line)) {
+    if (/^>/.test(line)) {
       const k = pkey();
       const qLines: string[] = [];
-      while (i < lines.length && /^> /.test(lines[i].trim())) {
-        qLines.push(lines[i].trim().slice(2));
+      while (i < lines.length && /^>/.test(lines[i].trim())) {
+        qLines.push(lines[i].trim().replace(/^(?:>\s*)+/, ""));
         i++;
       }
       nodes.push(

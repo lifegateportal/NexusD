@@ -57,9 +57,9 @@ function buildManifest(p: EbookProject): EbookManifest {
   const job = p.jobState;
   return {
     jobId: job.jobId,
-    bookTitle: job.architecture?.bookTitle ?? p.bookTitle,
-    subtitle: job.architecture?.subtitle ?? "",
-    authorName: job.architecture?.authorName ?? "Unknown Author",
+    bookTitle: job.manifestMetadata?.bookTitle ?? job.architecture?.bookTitle ?? p.bookTitle,
+    subtitle: job.manifestMetadata?.subtitle ?? job.architecture?.subtitle ?? "",
+    authorName: job.manifestMetadata?.authorName ?? job.architecture?.authorName ?? "Unknown Author",
     frontMatter: job.frontMatter ?? {
       preface: "",
       introduction: "",
@@ -250,7 +250,7 @@ export function EbookProjectsPanel({
             name: snapshot.name,
             createdAt: snapshot.createdAt ?? now,
             updatedAt: now,
-            bookTitle: jobParse.data.architecture?.bookTitle ?? snapshot.name,
+            bookTitle: jobParse.data.manifestMetadata?.bookTitle ?? jobParse.data.architecture?.bookTitle ?? snapshot.name,
             chapterCount: jobParse.data.chapters?.length ?? 0,
             totalWordCount: (jobParse.data.chapters ?? []).reduce((sum, chapter) => sum + (chapter.totalWordCount ?? 0), 0),
             status: jobParse.data.status,

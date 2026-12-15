@@ -37,6 +37,7 @@ import type {
   EbookTranscriptImport,
 } from "@/lib/schemas/ebook";
 import {
+  EbookManifestSchema,
   EbookJobStateSchema,
   EbookTranscriptImportSchema,
   SectionAssignmentSchema,
@@ -2926,14 +2927,16 @@ export function EbookPipeline({
         };
         const manifest: EbookManifest = {
           jobId: job.jobId,
-          bookTitle: job.architecture.bookTitle,
-          subtitle: job.architecture.subtitle,
-          authorName: job.architecture.authorName,
+          bookTitle: job.manifestMetadata?.bookTitle ?? job.architecture.bookTitle,
+          subtitle: job.manifestMetadata?.subtitle ?? job.architecture.subtitle,
+          authorName: job.manifestMetadata?.authorName ?? job.architecture.authorName,
           frontMatter: job.frontMatter,
           chapters: job.chapters ?? [],
           totalWordCount: (job.chapters ?? []).reduce((sum, chapter) => sum + (chapter.totalWordCount ?? 0), 0),
           allQuotes: contentMap.allQuotes ?? [],
           generatedAt: new Date().toISOString(),
+          selectedTemplate: "devotional",
+          printSpec: EbookManifestSchema.shape.printSpec.parse({ trimSize: "6x9", runningHeaders: true }),
           backMatter: job.backMatter ?? null,
         };
         setReviewContext({ contentMap, frontMatter: job.frontMatter });
