@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EbookManifestSchema } from "@/lib/schemas/ebook";
 import { PublishedCatalogSchema } from "@/lib/schemas/published-book";
-import { stripMarkdownForBookPreview } from "@/lib/ebook-markdown";
+import { getBookPreviewBlocks } from "@/lib/ebook-markdown";
 import ReadingListButton from "./ReadingListButton";
 import { DownloadButton } from "./DownloadButton";
 
@@ -244,9 +244,20 @@ export default async function BookLandingPage({
             {manifest.frontMatter.introduction && (
               <section>
                 <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">Introduction</p>
-                <p className="text-base leading-[1.85] text-slate-300" style={{ fontFamily: "Georgia, serif" }}>
-                  {stripMarkdownForBookPreview(manifest.frontMatter.introduction)}
-                </p>
+                <div className="space-y-4 text-base leading-[1.85] text-slate-300" style={{ fontFamily: "Georgia, serif" }}>
+                  {getBookPreviewBlocks(manifest.frontMatter.introduction).map((block, index) =>
+                    block.kind === "scripture" ? (
+                      <blockquote key={index} className="border-l-2 border-amber-400/70 py-1 pl-4 text-slate-400">
+                        <p className="italic">{block.text}</p>
+                        {block.citation && (
+                          <cite className="mt-2 block text-sm not-italic text-slate-500">{block.citation}</cite>
+                        )}
+                      </blockquote>
+                    ) : (
+                      <p key={index} className="text-justify [text-indent:1.5em]">{block.text}</p>
+                    ),
+                  )}
+                </div>
               </section>
             )}
 

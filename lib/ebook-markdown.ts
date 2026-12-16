@@ -1,11 +1,17 @@
+import { formatScriptureReference, parseMarkdownBlockquote } from "@/lib/scripture-formatter";
+
 const SCRIPTURE_REFERENCE_MARKER =
   />\s*(?:>\s*)*[—–-]\s*(?:[1-3]\s+)?[A-Z][A-Za-z]+(?:\s+[A-Za-z][A-Za-z]+){0,3}\s+\d+:\d+(?:[–-]\d+)?/;
 
 const REFERENCE_WITH_TRAILING_PROSE =
   /^(>\s*[—–-]\s*(?:[1-3]\s+)?[A-Z][A-Za-z]+(?:\s+[A-Za-z][A-Za-z]+){0,3}\s+\d+:\d+(?:[–-]\d+)?(?:\s+\([^)]+\))?)(\s+.+)$/;
 
+const SCRIPTURE_REFERENCE_LINE =
+  /^>\s*[—–-]\s*(?:[1-3]\s+)?[A-Z][A-Za-z]+(?:\s+[A-Za-z][A-Za-z]+){0,3}\s+\d+:\d+(?:[–-]\d+)?(?:\s+\([^)]+\))?$/;
+const DETACHED_TRANSLATION = /^\((?:NIV|ESV|KJV|NKJV|NASB|NLT|CSB|NRSV|RSV|AMP|MSG|CEV|GNT|NET|HCSB)\)$/i;
+
 export function normalizeEmbeddedScriptureBlockquotes(text: string): string {
-  return text
+  const lines = text
     .split("\n")
     .flatMap((line) => {
       if (!SCRIPTURE_REFERENCE_MARKER.test(line)) return [line];
@@ -20,20 +26,100 @@ export function normalizeEmbeddedScriptureBlockquotes(text: string): string {
             : [quoteLine];
         });
     })
-    .join("\n");
+    .flatMap((line, index, allLines) => {
+      if (!line.trim().startsWith(">") || index === 0) return [line];
+      const previousLine = allLines[index - 1].trim();
+      return previousLine && !previousLine.startsWith(">") ? ["", line] : [line];
+    });
+
+  const normalized: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (SCRIPTURE_REFERENCE_LINE.test(line.trim())) {
+      let translationIndex = i + 1;
+      while (translationIndex < lines.length && !lines[translationIndex].trim()) translationIndex++;
+      const translation = lines[translationIndex]?.trim();
+      if (translation && DETACHED_TRANSLATION.test(translation)) {
+        normalized.push(`${line.trim()} ${translation}`);
+        const nextLine = lines[translationIndex + 1]?.trim();
+        if (nextLine && !nextLine.startsWith(">")) normalized.push("");
+        i = translationIndex;
+        continue;
+      }
+    }
+    normalized.push(line);
+  }
+
+  return normalized.join("\n");
 }
 
-export function stripMarkdownForBookPreview(text: string): string {
-  return normalizeEmbeddedScriptureBlockquotes(text)
-    .split("\n")
-    .map((line) => line
-      .replace(/^\s*>\s?/, "")
-      .replace(/^\s*#{1,6}\s+/, "")
-      .replace(/^\s*(?:[-+*]|\d+[.)])\s+/, "")
-      .replace(/\*{1,3}/g, "")
-      .replace(/~~/g, "")
-      .replace(/`/g, "")
-      .trim())
-    .filter(Boolean)
-    .join(" ");
+export type BookPreviewBlock =
+  | { kind: "prose"; text: string }
+  | { kind: "scripture"; text: string; citation: string };
+
+function cleanMarkdown(text: string): string {
+  return text
+    .replace(/^\s*#{1,6}\s+/, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\*{1,3}([^*]+)\*{1,3}/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitLongProse(text: string): string[] {
+  const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z0-9“"'])/);
+  if (
+    sentences.length <= 4
+    && text.length <= 520
+    && !sentences.some((sentence) => /^(?:This book|In this book|Chapter\s+\d+\b)/.test(sentence))
+  ) return [text];
+
+  const paragraphs: string[] = [];
+  let current: string[] = [];
+  let currentLength = 0;
+  for (const sentence of sentences) {
+    const startsNewTopic = /^(?:This book|In this book|Chapter\s+\d+\b)/.test(sentence);
+    if (current.length && (startsNewTopic || current.length >= 3 || currentLength + sentence.length > 520)) {
+      paragraphs.push(current.join(" "));
+      current = [];
+      currentLength = 0;
+    }
+    current.push(sentence);
+    currentLength += sentence.length;
+  }
+  if (current.length) paragraphs.push(current.join(" "));
+  return paragraphs;
+}
+
+export function getBookPreviewBlocks(text: string): BookPreviewBlock[] {
+  const chunks = normalizeEmbeddedScriptureBlockquotes(text)
+    .split(/\n\s*\n/)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
+  const blocks: BookPreviewBlock[] = [];
+
+  for (const chunk of chunks) {
+    if (chunk.startsWith(">")) {
+      const quote = parseMarkdownBlockquote(chunk);
+      if (quote) {
+        blocks.push({
+          kind: "scripture",
+          text: cleanMarkdown(quote.text),
+          citation: formatScriptureReference(quote.reference, quote.translation),
+        });
+        continue;
+      }
+    }
+
+    const prose = cleanMarkdown(chunk.replace(/^\s*>\s?/gm, ""));
+    if (prose) {
+      for (const paragraph of splitLongProse(prose)) {
+        blocks.push({ kind: "prose", text: paragraph });
+      }
+    }
+  }
+
+  return blocks;
 }
