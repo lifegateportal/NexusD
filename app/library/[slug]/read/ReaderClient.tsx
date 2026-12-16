@@ -22,6 +22,7 @@ import { AudioReader, parseChapter } from "./AudioReader";
 import { AnnotationsPanel, saveAnnotation, loadAnnotations, ANNO_COLOR_MAP } from "./AnnotationsPanel";
 import type { AnnotationColor, Annotation } from "./AnnotationsPanel";
 import { useAudioPlayer } from "@/lib/audio-player-context";
+import { normalizeEmbeddedScriptureBlockquotes } from "@/lib/ebook-markdown";
 import { z } from "zod";
 
 // ── Reader theme palette ──────────────────────────────────────────────────────
@@ -272,7 +273,7 @@ function renderBody(
   audioOpen?: boolean,
   bionicMode?: boolean,
 ): React.ReactNode[] {
-  const lines = text.split("\n");
+  const lines = normalizeEmbeddedScriptureBlockquotes(text).split("\n");
   const nodes: React.ReactNode[] = [];
   let i         = 0;
   let paraCount = 0;
@@ -336,6 +337,9 @@ function renderBody(
         qLines.push(lines[i].trim().replace(/^(?:>\s*)+/, ""));
         i++;
       }
+      const isScriptureQuote = qLines.some((quoteLine) =>
+        BIBLE_REF_START.test(quoteLine.replace(/^[—–-]\s*/, "")),
+      );
       nodes.push(
         <blockquote
           key={`bq-${i}`}
@@ -349,7 +353,7 @@ function renderBody(
             color:         theme.muted,
             fontSize:      "0.97em",
             lineHeight:    1.75,
-            breakInside:   "avoid",
+            breakInside:   isScriptureQuote ? "auto" : "avoid",
             cursor:        audioOpen ? "pointer" : undefined,
           } as React.CSSProperties}
         >
@@ -424,7 +428,7 @@ function renderBody(
             color:       theme.muted,
             fontSize:    "0.97em",
             lineHeight:  1.75,
-            breakInside: "avoid",
+            breakInside: "auto",
             cursor:      audioOpen ? "pointer" : undefined,
           } as React.CSSProperties}
         >

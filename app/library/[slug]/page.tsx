@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EbookManifestSchema } from "@/lib/schemas/ebook";
 import { PublishedCatalogSchema } from "@/lib/schemas/published-book";
+import { stripMarkdownForBookPreview } from "@/lib/ebook-markdown";
 import ReadingListButton from "./ReadingListButton";
 import { DownloadButton } from "./DownloadButton";
 
@@ -244,7 +245,7 @@ export default async function BookLandingPage({
               <section>
                 <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">Introduction</p>
                 <p className="text-base leading-[1.85] text-slate-300" style={{ fontFamily: "Georgia, serif" }}>
-                  {manifest.frontMatter.introduction.replace(/#{1,6} /g, "").trim()}
+                  {stripMarkdownForBookPreview(manifest.frontMatter.introduction)}
                 </p>
               </section>
             )}
