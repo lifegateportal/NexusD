@@ -4,12 +4,15 @@ import { readLibraryBranding } from "@/lib/library-branding-store";
 
 const links = [
   { href: "/library", label: "Welcome", icon: "⌂" },
+  { href: "/library/about", label: "About", icon: "i" },
   { href: "/library/books", label: "Books", icon: "▤" },
   { href: "/library/ask", label: "Ask the library", icon: "✳" },
   { href: "/library/faqs", label: "Pastoral answers", icon: "?" },
-  { href: "/library/videos", label: "Videos", icon: "▷" },
-  { href: "/library/shorts", label: "Shorts", icon: "▸" },
-  { href: "/library/trailers", label: "Trailers", icon: "▶" },
+  { href: "/library/videos", label: "Sermons", icon: "▣" },
+  { href: "/library/music", label: "Music", icon: "♫" },
+  { href: "/library/shorts", label: "Shorts", icon: "ϟ" },
+  { href: "/library/trailers", label: "Trailers", icon: "▦" },
+  { href: "/library/contact", label: "Contact", icon: "@" },
 ];
 
 const ACCENT_ICON: Record<LibraryBranding["accentColor"], string> = {
@@ -23,7 +26,7 @@ const ACCENT_ICON: Record<LibraryBranding["accentColor"], string> = {
 export default async function LibraryNav({
   branding: providedBranding,
 }: {
-  branding?: Pick<LibraryBranding, "title" | "shortName" | "colorMode" | "accentColor" | "askLibraryEnabled" | "logoImageUrl">;
+  branding?: Pick<LibraryBranding, "title" | "shortName" | "colorMode" | "accentColor" | "askLibraryEnabled" | "trailersEnabled" | "logoImageUrl">;
 }) {
   const branding = providedBranding ?? await readLibraryBranding();
   const light = branding?.colorMode === "light";
@@ -34,7 +37,8 @@ export default async function LibraryNav({
   const navText = light ? "text-slate-600 hover:bg-slate-100 hover:text-slate-950" : "text-slate-400 hover:bg-slate-900 hover:text-white";
   const mobileTheme = light ? "border-slate-200 bg-white" : "border-slate-800/80 bg-slate-950";
   const visibleLinks = links.filter((link) => (
-    link.href !== "/library/ask" || branding.askLibraryEnabled
+    (link.href !== "/library/ask" || branding.askLibraryEnabled)
+    && (link.href !== "/library/trailers" || branding.trailersEnabled)
   ));
 
   return (

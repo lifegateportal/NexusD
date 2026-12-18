@@ -1,6 +1,7 @@
 import { env } from "@/lib/env";
 import {
   LibraryVideoCatalogSchema,
+  isMusicVideo,
   isSermonClip,
   type LibraryVideo,
 } from "@/lib/schemas/library-video";
@@ -33,16 +34,14 @@ async function fetchPublicCatalog<T>(
 export async function readLibraryWelcomeContent(): Promise<{
   books: PublishedBookEntry[];
   sermons: LibraryVideo[];
+  music: LibraryVideo[];
   shorts: z.infer<typeof PublicShortCatalogSchema>["shorts"];
   pastoralAnswers: z.infer<typeof LibraryFaqCatalogSchema>["faqs"];
 }> {
-  const [books, videos, shorts, pastoralAnswers] = await Promise.all([
+  const [books, videos, music, shorts, pastoralAnswers] = await Promise.all([
     readPublishedBooks(),
-    fetchPublicCatalog(
-      "published/videos/index.json",
-      LibraryVideoCatalogSchema,
-      { updatedAt: new Date().toISOString(), videos: [], playlistOrder: [], playlistOrders: {} },
-    ),
+    readPublishedLibraryVideos(),
+    readPublishedMusicVideos(),
     fetchPublicCatalog(
       "published/shorts/index.json",
       PublicShortCatalogSchema,
@@ -56,11 +55,31 @@ export async function readLibraryWelcomeContent(): Promise<{
   ]);
   return {
     books,
-    sermons: videos.videos.filter(isSermonClip),
+    sermons: videos,
+    music,
     shorts: shorts.shorts,
     pastoralAnswers: pastoralAnswers.faqs,
   };
 }
+
+export async function readPublishedLibraryVideos(): Promise<LibraryVideo[]> {
+  const catalog = await fetchPublicCatalog(
+    "published/videos/index.json",
+    LibraryVideoCatalogSchema,
+    { updatedAt: new Date().toISOString(), videos: [], playlistOrder: [], playlistOrders: {} },
+  );
+  return catalog.videos.filter(isSermonClip);
+}
+
+export async function readPublishedMusicVideos(): Promise<LibraryVideo[]> {
+  const catalog = await fetchPublicCatalog(
+    "published/videos/index.json",
+    LibraryVideoCatalogSchema,
+    { updatedAt: new Date().toISOString(), videos: [], playlistOrder: [], playlistOrders: {} },
+  );
+  return catalog.videos.filter(isMusicVideo);
+}
+
 
 export async function readPublishedBooks(): Promise<PublishedBookEntry[]> {
   const catalog = await fetchPublicCatalog(

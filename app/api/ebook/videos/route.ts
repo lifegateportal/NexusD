@@ -1,4 +1,5 @@
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { env } from "@/lib/env";
@@ -11,6 +12,7 @@ import {
 import {
   DirectorVideoCatalogSchema,
   DirectorVideoSchema,
+  LibraryVideoSchema,
   LibraryVideoCatalogSchema,
   LibraryVideoRecordSchema,
   LibraryVideoSegmentSchema,
@@ -35,6 +37,11 @@ const ActionSchema = z.discriminatedUnion("action", [
     sermonEndSeconds: z.number().finite().min(0).optional(),
   }).strict(),
   z.object({
+    action: z.literal("add-music"),
+    url: z.string().url().max(2000),
+    title: z.string().trim().min(1).max(200),
+  }).strict(),
+  z.object({
     action: z.literal("save-transcript"),
     videoId: VideoIdSchema,
     transcript: z.string().min(1).max(1_000_000),
@@ -56,6 +63,7 @@ const ActionSchema = z.discriminatedUnion("action", [
     playlistNames: z.array(z.string().trim().min(1).max(60)).max(6000),
   }).strict(),
   z.object({ action: z.literal("approve"), videoId: VideoIdSchema }).strict(),
+  z.object({ action: z.literal("publish-music"), videoId: VideoIdSchema }).strict(),
   z.object({ action: z.literal("unpublish"), videoId: VideoIdSchema }).strict(),
   z.object({ action: z.literal("delete"), videoId: VideoIdSchema }).strict(),
 ]);
@@ -367,6 +375,49 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ catalog: updatedPrivateCatalog });
     }
 
+    if (action.action === "add-music") {
+      const videoId = getYoutubeVideoIdFromUrl(action.url);
+      if (!videoId) {
+        return NextResponse.json({ error: "Enter a valid YouTube video, Shorts, or youtu.be URL." }, { status: 400 });
+      }
+      const existingVideo = catalog.videos.find((item) => item.videoId === videoId);
+      if (existingVideo?.contentType === "music") {
+        return NextResponse.json({ error: `This video is already in the Music queue as “${existingVideo.title}”.` }, { status: 409 });
+      }
+      if (existingVideo && (
+        existingVideo.status !== "discovered"
+        || existingVideo.segments.length > 0
+        || existingVideo.sermonStartSeconds !== undefined
+        || existingVideo.sermonEndSeconds !== undefined
+      )) {
+        return NextResponse.json({
+          error: `This video is already in the Sermons queue as “${existingVideo.title}”. Only untouched channel discoveries can be moved to Music.`,
+        }, { status: 409 });
+      }
+      if (!existingVideo && catalog.videos.length >= 10000) {
+        return NextResponse.json({ error: "The Director video queue has reached its 10,000-video limit." }, { status: 409 });
+      }
+      const musicVideo = DirectorVideoSchema.parse({
+        ...(existingVideo ?? {}),
+        videoId,
+        contentType: "music",
+        title: action.title,
+        youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
+        status: "ready",
+        updatedAt: new Date().toISOString(),
+        playlists: [],
+        sermonStartSeconds: undefined,
+        sermonEndSeconds: undefined,
+        segments: [],
+        error: undefined,
+      });
+      await writeJsonObject(`director/videos/${videoId}.json`, musicVideo);
+      const updatedCatalog = await savePrivateCatalog(existingVideo
+        ? catalog.videos.map((item) => item.videoId === videoId ? musicVideo : item)
+        : [musicVideo, ...catalog.videos], catalog.playlistOrders, catalog.playlistOrder);
+      return NextResponse.json({ catalog: updatedCatalog });
+    }
+
     if (action.action === "add") {
       const videoId = getYoutubeVideoIdFromUrl(action.url);
       if (!videoId) {
@@ -381,6 +432,7 @@ export async function POST(request: NextRequest) {
       const segments = action.transcript?.trim() ? parseTranscript(action.transcript) : [];
       const video = DirectorVideoSchema.parse({
         videoId,
+        contentType: "sermon",
         title: action.title?.trim() || `YouTube video ${videoId}`,
         youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
         playlists: action.playlists ?? [],
@@ -398,6 +450,9 @@ export async function POST(request: NextRequest) {
     if (action.action === "save-details") {
       const video = catalog.videos.find((item) => item.videoId === action.videoId);
       if (!video) return NextResponse.json({ error: "Video not found in the Director catalog." }, { status: 404 });
+      if (video.contentType !== "sermon") {
+        return NextResponse.json({ error: "Music details are managed in the Music workflow." }, { status: 409 });
+      }
       const updatedVideo = DirectorVideoSchema.parse({
         ...video,
         playlists: [...new Set(action.playlists.map((name) => name.trim()).filter(Boolean))],
@@ -461,6 +516,9 @@ export async function POST(request: NextRequest) {
     if (action.action === "save-transcript") {
       const video = catalog.videos.find((item) => item.videoId === action.videoId);
       if (!video) return NextResponse.json({ error: "Video not found in the Director catalog." }, { status: 404 });
+      if (video.contentType !== "sermon") {
+        return NextResponse.json({ error: "Music videos do not use sermon transcripts." }, { status: 409 });
+      }
       if (video.status === "published") {
         return NextResponse.json({ error: "Unpublish this video before replacing its transcript." }, { status: 409 });
       }
@@ -481,7 +539,48 @@ export async function POST(request: NextRequest) {
     const video = catalog.videos.find((item) => item.videoId === action.videoId);
     if (!video) return NextResponse.json({ error: "Video not found in the Director catalog." }, { status: 404 });
 
+    if (action.action === "publish-music") {
+      if (video.contentType !== "music") {
+        return NextResponse.json({ error: "Only Music entries can use Music publishing." }, { status: 409 });
+      }
+      if (video.status === "published") {
+        return NextResponse.json({ error: "This Music video is already public." }, { status: 409 });
+      }
+      const publishedCatalog = await readPublishedCatalog();
+      if (!publishedCatalog.videos.some((item) => item.videoId === video.videoId) && publishedCatalog.videos.length >= 500) {
+        return NextResponse.json({ error: "The public library has reached its 500-video limit." }, { status: 409 });
+      }
+      const publishedVideo = LibraryVideoSchema.parse({
+        videoId: video.videoId,
+        contentType: "music",
+        title: video.title,
+        youtubeUrl: video.youtubeUrl,
+        addedAt: new Date().toISOString(),
+        playlists: [],
+      });
+      const updatedPublishedCatalog = LibraryVideoCatalogSchema.parse({
+        ...publishedCatalog,
+        updatedAt: new Date().toISOString(),
+        videos: [publishedVideo, ...publishedCatalog.videos.filter((item) => item.videoId !== video.videoId)],
+      });
+      await writeJsonObject(PUBLISHED_CATALOG_KEY, updatedPublishedCatalog, true);
+      revalidatePath("/library");
+      revalidatePath("/library/music");
+      const publishedMusicVideo = DirectorVideoSchema.parse({
+        ...video,
+        status: "published",
+        updatedAt: new Date().toISOString(),
+      });
+      const updatedPrivateCatalog = await savePrivateCatalog(catalog.videos.map((item) =>
+        item.videoId === video.videoId ? publishedMusicVideo : item,
+      ), catalog.playlistOrders, catalog.playlistOrder);
+      return NextResponse.json({ catalog: updatedPrivateCatalog });
+    }
+
     if (action.action === "approve") {
+      if (video.contentType !== "sermon") {
+        return NextResponse.json({ error: "Music videos use the Music publishing workflow." }, { status: 409 });
+      }
       if (
         video.sermonStartSeconds === undefined
         || video.sermonEndSeconds === undefined
@@ -570,6 +669,10 @@ export async function POST(request: NextRequest) {
         playlistOrders,
       });
       await writeJsonObject(PUBLISHED_CATALOG_KEY, updatedPublicCatalog, true);
+      if (video.contentType === "music") {
+        revalidatePath("/library");
+        revalidatePath("/library/music");
+      }
       await deleteObject(`published/videos/${video.videoId}.json`);
       const draft = DirectorVideoSchema.parse({
         ...video,

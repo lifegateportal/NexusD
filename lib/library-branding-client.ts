@@ -63,17 +63,25 @@ export async function removeLibraryCover(): Promise<LibraryBranding> {
 }
 
 export async function fetchLibraryFeatureOptions() {
-  const [booksResponse, videosResponse, shortsResponse, pastoralAnswersResponse] = await Promise.all([
+  const [booksResponse, videosResponse, musicResponse, shortsResponse, pastoralAnswersResponse] = await Promise.all([
     fetch("/api/library/books", { cache: "no-store" }),
     fetch("/api/library/videos", { cache: "no-store" }),
+    fetch("/api/library/music", { cache: "no-store" }),
     fetch("/api/library/shorts", { cache: "no-store" }),
     fetch("/api/library/faqs", { cache: "no-store" }),
   ]);
-  const [books, videos, shorts, pastoralAnswers] = await Promise.all([
+  const [books, videos, music, shorts, pastoralAnswers] = await Promise.all([
     parseJsonResponse(booksResponse, PublishedCatalogSchema, "The published book catalog has an invalid format."),
     parseJsonResponse(videosResponse, LibraryVideoCatalogSchema, "The published video catalog has an invalid format."),
+    parseJsonResponse(musicResponse, LibraryVideoCatalogSchema, "The published Music catalog has an invalid format."),
     parseJsonResponse(shortsResponse, PublicShortCatalogSchema, "The published shorts catalog has an invalid format."),
     parseJsonResponse(pastoralAnswersResponse, LibraryFaqCatalogSchema, "The published pastoral answers have an invalid format."),
   ]);
-  return { books: books.books, videos: videos.videos, shorts: shorts.shorts, pastoralAnswers: pastoralAnswers.faqs };
+  return {
+    books: books.books,
+    videos: videos.videos,
+    music: music.videos,
+    shorts: shorts.shorts,
+    pastoralAnswers: pastoralAnswers.faqs,
+  };
 }

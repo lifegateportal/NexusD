@@ -4,6 +4,7 @@ import LibraryNav from "./LibraryNav";
 import LibraryGrid, { LibraryBookCard } from "./LibraryGrid";
 import MyListPanel from "./MyListPanel";
 import ContinueReadingSection from "./ContinueReadingSection";
+import CommunityFeedback from "./CommunityFeedback";
 import { readLibraryBranding } from "@/lib/library-branding-store";
 import { readLibraryWelcomeContent } from "@/lib/library-welcome-content";
 import type { LibraryVideo } from "@/lib/schemas/library-video";
@@ -41,6 +42,19 @@ function chooseSermons(videos: LibraryVideo[], ids: string[]) {
     .slice(0, 4);
 }
 
+function chooseMusic(videos: LibraryVideo[], ids: string[]) {
+  if (ids.length) {
+    const byId = new Map(videos.map((video) => [video.videoId, video]));
+    return ids.flatMap((id) => {
+      const video = byId.get(id);
+      return video ? [video] : [];
+    });
+  }
+  return [...videos]
+    .sort((left, right) => Date.parse(right.addedAt) - Date.parse(left.addedAt))
+    .slice(0, 4);
+}
+
 function chooseShorts(shorts: PublicShort[], slugs: string[]) {
   if (slugs.length) {
     const bySlug = new Map(shorts.map((short) => [short.slug, short]));
@@ -63,6 +77,29 @@ function chooseBooks(books: PublishedBookEntry[], slugs: string[]) {
 function chooseNewReleases(books: PublishedBookEntry[]) {
   return [...books]
     .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
+    .slice(0, 8);
+}
+
+function chooseNewVideos(videos: LibraryVideo[], displayOrder: string[]) {
+  const byId = new Map(videos.map((video) => [video.videoId, video]));
+  const arranged = displayOrder.flatMap((videoId) => {
+    const video = byId.get(videoId);
+    return video ? [video] : [];
+  });
+  const arrangedIds = new Set(arranged.map((video) => video.videoId));
+  const newlyPublished = videos
+    .filter((video) => !arrangedIds.has(video.videoId))
+    .sort((left, right) => Date.parse(right.addedAt) - Date.parse(left.addedAt))
+  return [...newlyPublished, ...arranged].slice(0, 8);
+}
+
+function chooseNewMusic(videos: LibraryVideo[], displayOrder: string[]) {
+  return chooseNewVideos(videos, displayOrder);
+}
+
+function chooseNewShorts(shorts: PublicShort[]) {
+  return [...shorts]
+    .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
     .slice(0, 8);
 }
 
@@ -98,7 +135,7 @@ function resolveTopicCollections(
 function SermonCard({ video, light, accentColor }: { video: LibraryVideo; light: boolean; accentColor: LibraryBranding["accentColor"] }) {
   return (
     <Link
-      href={`/library/videos?video=${encodeURIComponent(video.videoId)}`}
+      href={`/library/videos/${encodeURIComponent(video.videoId)}`}
       className={`group w-[78vw] max-w-[320px] shrink-0 snap-start overflow-hidden rounded-2xl border transition-colors ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
     >
       <div className="relative aspect-video overflow-hidden bg-slate-900">
@@ -118,6 +155,30 @@ function SermonCard({ video, light, accentColor }: { video: LibraryVideo; light:
         <p className={`mt-2 text-xs ${ACCENT_TEXT[accentColor]}`}>
           {video.playlists.length ? video.playlists.join(" · ") : "Sermon"}
         </p>
+      </div>
+    </Link>
+  );
+}
+
+function MusicCard({ video, light, accentColor }: { video: LibraryVideo; light: boolean; accentColor: LibraryBranding["accentColor"] }) {
+  return (
+    <Link
+      href={`/library/music/${encodeURIComponent(video.videoId)}`}
+      className={`group w-[78vw] max-w-[320px] shrink-0 snap-start overflow-hidden rounded-2xl border transition-colors ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
+    >
+      <div className="relative aspect-video overflow-hidden bg-slate-900">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={`https://i.ytimg.com/vi/${encodeURIComponent(video.videoId)}/hqdefault.jpg`}
+          alt=""
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+        />
+        <span className="absolute bottom-3 left-3 rounded-full bg-black/75 px-3 py-1 text-xs font-semibold text-white">Play music</span>
+      </div>
+      <div className="p-4">
+        <h3 className={`line-clamp-2 text-base font-semibold leading-snug ${light ? "text-slate-900" : "text-slate-100"}`}>{video.title}</h3>
+        <p className={`mt-2 text-xs ${ACCENT_TEXT[accentColor]}`}>Music video</p>
       </div>
     </Link>
   );
@@ -186,7 +247,11 @@ export default async function LibraryWelcomePage() {
   const light = branding.colorMode === "light";
   const featuredBooks = chooseBooks(content.books, branding.featuredBookSlugs);
   const newReleases = chooseNewReleases(content.books);
+  const newVideos = chooseNewVideos(content.sermons, branding.videoDisplayOrder);
+  const newMusic = chooseNewMusic(content.music, branding.musicVideoDisplayOrder);
+  const newShorts = chooseNewShorts(content.shorts);
   const sermons = chooseSermons(content.sermons, branding.featuredSermonIds);
+  const featuredMusic = chooseMusic(content.music, branding.featuredMusicVideoIds);
   const shorts = chooseShorts(content.shorts, branding.featuredShortSlugs);
   const topicCollections = resolveTopicCollections(branding.topicCollections, content.books, content.sermons, content.pastoralAnswers);
 
@@ -206,7 +271,11 @@ export default async function LibraryWelcomePage() {
         {branding.sections
           .filter((section) => {
             if (section === "featuredSermons" || section === "featuredShorts" || section === "myList") return true;
+            if (section === "featuredMusic") return featuredMusic.length > 0;
             if (section === "featuredBooks") return featuredBooks.length > 0;
+            if (section === "newVideos") return newVideos.length > 0;
+            if (section === "newMusic") return newMusic.length > 0;
+            if (section === "newShorts") return newShorts.length > 0;
             if (section === "continueReading" || section === "newReleases" || section === "allBooks") return content.books.length > 0;
             return topicCollections.length > 0;
           })
@@ -219,7 +288,7 @@ export default async function LibraryWelcomePage() {
                     <p className={`text-xs font-bold uppercase tracking-[0.2em] ${ACCENT_TEXT[branding.accentColor]}`}>Featured sermons</p>
                     <h2 className={`mt-2 text-xl font-bold sm:text-2xl ${light ? "text-slate-950" : "text-white"}`}>Teaching to return to</h2>
                   </div>
-                  <Link href="/library/videos" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>All videos</Link>
+                  <Link href="/library/videos" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>All sermons</Link>
                 </div>
                 {sermons.length ? (
                   <div role="region" aria-label="Featured sermons" tabIndex={0} className={FEATURED_ROW_CLASS}>
@@ -228,6 +297,20 @@ export default async function LibraryWelcomePage() {
                 ) : (
                   <p className={`rounded-2xl border p-5 text-sm ${light ? "border-slate-200 bg-white text-slate-600" : "border-slate-800 bg-slate-900/50 text-slate-400"}`}>No published sermons are available yet.</p>
                 )}
+              </>
+            )}
+            {section === "featuredMusic" && (
+              <>
+                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className={`text-xs font-bold uppercase tracking-[0.2em] ${ACCENT_TEXT[branding.accentColor]}`}>Featured music</p>
+                    <h2 className={`mt-2 text-xl font-bold sm:text-2xl ${light ? "text-slate-950" : "text-white"}`}>Music to listen to</h2>
+                  </div>
+                  <Link href="/library/music" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>All music</Link>
+                </div>
+                <div role="region" aria-label="Featured music" tabIndex={0} className={FEATURED_ROW_CLASS}>
+                  {featuredMusic.map((video) => <MusicCard key={video.videoId} video={video} light={light} accentColor={branding.accentColor} />)}
+                </div>
               </>
             )}
             {section === "featuredShorts" && (
@@ -291,6 +374,48 @@ export default async function LibraryWelcomePage() {
                 </div>
               </>
             )}
+            {section === "newVideos" && (
+              <>
+                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className={`text-xs font-bold uppercase tracking-[0.2em] ${ACCENT_TEXT[branding.accentColor]}`}>Recently published</p>
+                    <h2 className={`mt-2 text-xl font-bold sm:text-2xl ${light ? "text-slate-950" : "text-white"}`}>New sermons</h2>
+                  </div>
+                  <Link href="/library/videos" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>All sermons</Link>
+                </div>
+                <div role="region" aria-label="New sermons" tabIndex={0} className={FEATURED_ROW_CLASS}>
+                  {newVideos.map((video) => <SermonCard key={video.videoId} video={video} light={light} accentColor={branding.accentColor} />)}
+                </div>
+              </>
+            )}
+            {section === "newMusic" && (
+              <>
+                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className={`text-xs font-bold uppercase tracking-[0.2em] ${ACCENT_TEXT[branding.accentColor]}`}>Recently published</p>
+                    <h2 className={`mt-2 text-xl font-bold sm:text-2xl ${light ? "text-slate-950" : "text-white"}`}>New music</h2>
+                  </div>
+                  <Link href="/library/music" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>All music</Link>
+                </div>
+                <div role="region" aria-label="New music" tabIndex={0} className={FEATURED_ROW_CLASS}>
+                  {newMusic.map((video) => <MusicCard key={video.videoId} video={video} light={light} accentColor={branding.accentColor} />)}
+                </div>
+              </>
+            )}
+            {section === "newShorts" && (
+              <>
+                <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className={`text-xs font-bold uppercase tracking-[0.2em] ${ACCENT_TEXT[branding.accentColor]}`}>Recently published</p>
+                    <h2 className={`mt-2 text-xl font-bold sm:text-2xl ${light ? "text-slate-950" : "text-white"}`}>New shorts</h2>
+                  </div>
+                  <Link href="/library/shorts" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>All shorts</Link>
+                </div>
+                <div role="region" aria-label="New shorts" tabIndex={0} className={FEATURED_ROW_CLASS}>
+                  {newShorts.map((short) => <ShortCard key={short.slug} short={short} light={light} accentColor={branding.accentColor} />)}
+                </div>
+              </>
+            )}
             {section === "myList" && <MyListPanel colorMode={branding.colorMode} />}
             {section === "allBooks" && (
               <>
@@ -333,6 +458,14 @@ export default async function LibraryWelcomePage() {
             </section>
           ))}
       </div>
+
+      <section className={`mx-auto max-w-6xl border-t px-5 py-8 ${light ? "border-slate-200" : "border-slate-800"}`}>
+        <div className="mb-3">
+          <h2 className={`text-base font-bold ${light ? "text-slate-950" : "text-white"}`}>Share feedback</h2>
+          <p className={`mt-1 text-sm ${light ? "text-slate-600" : "text-slate-400"}`}>Tell us what you think about the library.</p>
+        </div>
+        <CommunityFeedback resource={{ type: "library", id: "home" }} light={light} />
+      </section>
     </main>
   );
 }

@@ -1,35 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
-import LibraryYouTubePlayer from "@/app/components/LibraryYouTubePlayer";
-import { isSermonClip, LibraryVideoCatalogSchema } from "@/lib/schemas/library-video";
+import { LibraryVideoCatalogSchema } from "@/lib/schemas/library-video";
+import Link from "next/link";
 
 type Video = z.infer<typeof LibraryVideoCatalogSchema>["videos"][number];
-type PlaybackRequest = {
-  videoId: string;
-  startSeconds?: number;
-  endSeconds?: number;
-};
 const ErrorSchema = z.object({ error: z.string() });
 
-function parsePlaybackTime(value: string | null): number | undefined {
-  if (value === null || value.trim() === "") return undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
-}
-
-export default function LibraryVideoManager() {
+export default function LibraryVideoManager({ videoDisplayOrder }: { videoDisplayOrder: string[] }) {
   const [videos, setVideos] = useState<Video[]>([]);
   const [playlistNameOrder, setPlaylistNameOrder] = useState<string[]>([]);
   const [playlistOrders, setPlaylistOrders] = useState<Record<string, string[]>>({});
-  const [activePlayback, setActivePlayback] = useState<PlaybackRequest | null>(null);
   const [query, setQuery] = useState("");
   const [selectedPlaylist, setSelectedPlaylist] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const activeVideoCardRef = useRef<HTMLLIElement>(null);
-  const scrollToRequestedVideoRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -46,25 +32,6 @@ export default function LibraryVideoManager() {
           setVideos(parsed.data.videos);
           setPlaylistNameOrder(parsed.data.playlistOrder);
           setPlaylistOrders(parsed.data.playlistOrders);
-          const requestedVideoId = new URLSearchParams(window.location.search).get("video");
-          const requestedVideo = parsed.data.videos.find((video) => video.videoId === requestedVideoId);
-          if (requestedVideo && isSermonClip(requestedVideo)) {
-            const params = new URLSearchParams(window.location.search);
-            const startSeconds = requestedVideo.sermonStartSeconds ?? 0;
-            const endSeconds = requestedVideo.sermonEndSeconds ?? startSeconds;
-            const requestedStart = parsePlaybackTime(params.get("start"));
-            const requestedEnd = parsePlaybackTime(params.get("end"));
-            const boundedStart = Math.max(startSeconds, requestedStart ?? startSeconds);
-            const boundedEnd = Math.min(endSeconds, requestedEnd ?? endSeconds);
-            setActivePlayback(boundedEnd > boundedStart
-              ? { videoId: requestedVideo.videoId, startSeconds: boundedStart, endSeconds: boundedEnd }
-              : {
-                videoId: requestedVideo.videoId,
-                startSeconds,
-                endSeconds,
-              });
-            scrollToRequestedVideoRef.current = true;
-          }
         }
       })
       .catch((loadError: unknown) => {
@@ -75,13 +42,6 @@ export default function LibraryVideoManager() {
       });
     return () => { active = false; };
   }, []);
-
-  useEffect(() => {
-    if (!loading && activePlayback && scrollToRequestedVideoRef.current) {
-      activeVideoCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      scrollToRequestedVideoRef.current = false;
-    }
-  }, [activePlayback, loading]);
 
   const playlists = useMemo(
     () => {
@@ -112,25 +72,33 @@ export default function LibraryVideoManager() {
       return leftIndex - rightIndex;
     });
   }, [query, selectedPlaylist, videos, playlistOrders]);
+  const displayedVideos = useMemo(() => {
+    if (selectedPlaylist) return filteredVideos;
+    const order = new Map(videoDisplayOrder.map((videoId, index) => [videoId, index]));
+    return [...filteredVideos].sort((left, right) =>
+      (order.get(left.videoId) ?? Number.MAX_SAFE_INTEGER)
+      - (order.get(right.videoId) ?? Number.MAX_SAFE_INTEGER),
+    );
+  }, [filteredVideos, selectedPlaylist, videoDisplayOrder]);
 
   return (
     <div className="space-y-6 pb-20 lg:pb-0">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-cyan-300">Watch · Listen · Learn</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">Video Library</h1>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">Sermons</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
-            Watch videos you have published from Nexus Director. Only their approved timestamped transcripts are searchable by Ask the Library.
+            Watch published sermons. Only approved timestamped transcripts are searchable by Ask the Library.
           </p>
         </div>
         <div className="grid w-full gap-2 sm:max-w-sm sm:grid-cols-2">
           <label>
-            <span className="sr-only">Search videos</span>
+            <span className="sr-only">Search sermons</span>
             <input
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search videos…"
+              placeholder="Search sermons…"
               className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-900 px-4 text-base text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
             />
           </label>
@@ -150,64 +118,46 @@ export default function LibraryVideoManager() {
 
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-4 text-sm text-rose-200">{error}</p>}
       <section className="space-y-4">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-300">Published videos only</p>
-          <h2 className="mt-1 text-xl font-bold text-white">PJDL videos</h2>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-300">Published sermons only</p>
+          <h2 className="mt-1 text-xl font-bold text-white">PJDL sermons</h2>
+          </div>
         </div>
       {loading ? (
-        <p className="py-12 text-center text-sm text-slate-400">Loading the approved video library…</p>
-      ) : filteredVideos.length === 0 ? (
+        <p className="py-12 text-center text-sm text-slate-400">Loading the sermon library…</p>
+      ) : displayedVideos.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-slate-700 p-10 text-center text-sm text-slate-400">
-          {videos.length ? "No published videos match those filters." : "No videos have been published to PJDL yet."}
+          {videos.length ? "No published sermons match those filters." : "No sermons have been published to PJDL yet."}
         </p>
       ) : (
         <ul className="grid items-start gap-5 sm:grid-cols-2 xl:grid-cols-3">
-          {filteredVideos.map((video) => {
-            const isPlaying = activePlayback?.videoId === video.videoId;
-            const hasSermonBoundary = isSermonClip(video);
-            return (
+          {displayedVideos.map((video) => (
               <li
                 key={video.videoId}
-                ref={isPlaying ? activeVideoCardRef : undefined}
-                className={`rounded-2xl border border-slate-800 bg-slate-900/50 ${isPlaying ? "" : "overflow-hidden"}`}
+                className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50"
               >
-                <div className={isPlaying ? "bg-slate-950 p-3" : "relative aspect-video bg-slate-950"}>
-                  {isPlaying ? (
-                    <LibraryYouTubePlayer
-                      videoId={video.videoId}
-                      title={video.title}
-                      startSeconds={activePlayback.startSeconds}
-                      endSeconds={activePlayback.endSeconds}
-                      initialTimeSeconds={activePlayback.startSeconds}
-                      onClose={() => setActivePlayback(null)}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setActivePlayback({
-                        videoId: video.videoId,
-                        startSeconds: video.sermonStartSeconds,
-                        endSeconds: video.sermonEndSeconds,
-                      })}
-                      className="group relative flex h-full w-full items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
-                      aria-label={`Play ${video.title}`}
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={`https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`}
-                        alt=""
-                        loading="lazy"
-                        className="absolute inset-0 h-full w-full object-cover opacity-80"
-                      />
-                      <span className="relative flex min-h-12 items-center gap-2 rounded-full bg-slate-950/90 px-5 text-sm font-bold text-white">
-                        <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5 fill-current"><path d="M8 5v14l11-7z" /></svg>
-                        Play video
-                      </span>
-                    </button>
-                  )}
-                </div>
+                <Link
+                  href={`/library/videos/${encodeURIComponent(video.videoId)}`}
+                  aria-label={`Watch sermon ${video.title}`}
+                  className="group relative flex aspect-video items-center justify-center bg-slate-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={`https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`}
+                    alt=""
+                    loading="lazy"
+                    className="absolute inset-0 h-full w-full object-cover opacity-80 transition-opacity group-hover:opacity-100"
+                  />
+                  <span className="relative flex min-h-12 items-center gap-2 rounded-full bg-slate-950/90 px-5 text-sm font-bold text-white">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5 fill-current"><path d="M8 5v14l11-7z" /></svg>
+                    Watch sermon
+                  </span>
+                </Link>
                 <div className="p-4">
-                  <h2 className="font-semibold leading-snug text-white">{video.title}</h2>
+                  <Link href={`/library/videos/${encodeURIComponent(video.videoId)}`} className="font-semibold leading-snug text-white hover:text-cyan-300">
+                    <h2>{video.title}</h2>
+                  </Link>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-slate-500">
                       {[
@@ -228,8 +178,7 @@ export default function LibraryVideoManager() {
                   </div>
                 </div>
               </li>
-            );
-          })}
+          ))}
         </ul>
       )}
       </section>

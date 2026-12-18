@@ -2,18 +2,26 @@
 
 import { useState } from "react";
 import DirectorVideos from "./DirectorVideos";
+import MusicStudio from "./MusicStudio";
 import ShortsStudio from "./ShortsStudio";
 
-type VideoTab = "library" | "shorts";
+type VideoTab = "sermons" | "music" | "shorts";
 
-export default function VideoWorkspace() {
-  const [activeTab, setActiveTab] = useState<VideoTab>("library");
+export default function VideoWorkspace({
+  initialVideoOrder,
+  initialMusicOrder,
+}: {
+  initialVideoOrder: string[];
+  initialMusicOrder: string[];
+}) {
+  const [activeTab, setActiveTab] = useState<VideoTab>("sermons");
 
   return (
     <div className="space-y-6">
       <div role="tablist" aria-label="Video workspace" className="flex gap-2 border-b border-slate-800">
         {([
-          ["library", "Video Library"],
+          ["sermons", "Sermons"],
+          ["music", "Music"],
           ["shorts", "Shorts Studio"],
         ] as const).map(([tab, label]) => (
           <button
@@ -35,12 +43,20 @@ export default function VideoWorkspace() {
         ))}
       </div>
       <section
-        id="video-panel-library"
+        id="video-panel-sermons"
         role="tabpanel"
-        aria-labelledby="video-tab-library"
-        hidden={activeTab !== "library"}
+        aria-labelledby="video-tab-sermons"
+        hidden={activeTab !== "sermons"}
       >
-        <DirectorVideos />
+        {activeTab === "sermons" && <DirectorVideos initialVideoOrder={initialVideoOrder} />}
+      </section>
+      <section
+        id="video-panel-music"
+        role="tabpanel"
+        aria-labelledby="video-tab-music"
+        hidden={activeTab !== "music"}
+      >
+        {activeTab === "music" && <MusicStudio initialMusicOrder={initialMusicOrder} />}
       </section>
       <section
         id="video-panel-shorts"

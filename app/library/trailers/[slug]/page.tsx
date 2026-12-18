@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import LibraryNav from "../../LibraryNav";
 import { readPublicTrailer } from "@/lib/trailer-store";
+import { readLibraryBranding } from "@/lib/library-branding-store";
 import { TrailerSlugSchema } from "@/lib/schemas/trailer";
 import PublishedTrailerPlayer from "../PublishedTrailerPlayer";
 import { createEmbeddedTrailerProject } from "@/lib/trailer-utils";
@@ -13,6 +14,7 @@ export const dynamic = "force-dynamic";
 type Props = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  if (!(await readLibraryBranding()).trailersEnabled) return { title: "Not Found" };
   const { slug } = await params;
   if (!TrailerSlugSchema.safeParse(slug).success) return { title: "Trailer | Pastor Josh Digital Library" };
   const trailer = await readPublicTrailer(slug);
@@ -38,6 +40,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function LibraryTrailerPage({ params }: Props) {
+  if (!(await readLibraryBranding()).trailersEnabled) notFound();
   const { slug } = await params;
   if (!TrailerSlugSchema.safeParse(slug).success) notFound();
   const trailer = await readPublicTrailer(slug);

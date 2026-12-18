@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import LibraryNav from "../LibraryNav";
 import { listPublicTrailers } from "@/lib/trailer-store";
+import { readLibraryBranding } from "@/lib/library-branding-store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,6 +12,8 @@ export const metadata = {
 };
 
 export default async function LibraryTrailersPage() {
+  const branding = await readLibraryBranding();
+  if (!branding.trailersEnabled) notFound();
   const catalog = await listPublicTrailers();
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100 lg:pl-64">

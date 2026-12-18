@@ -15,11 +15,11 @@ export async function GET() {
     );
     if (response.status === 404) return NextResponse.json(emptyCatalog);
     if (!response.ok) {
-      return NextResponse.json({ error: "Could not load the video library." }, { status: 502 });
+      return NextResponse.json({ error: "Could not load the sermon library." }, { status: 502 });
     }
     const parsed = LibraryVideoCatalogSchema.safeParse(await response.json());
     if (!parsed.success) {
-      return NextResponse.json({ error: "The published video catalog is invalid." }, { status: 502 });
+      return NextResponse.json({ error: "The published sermon catalog is invalid." }, { status: 502 });
     }
     return NextResponse.json({
       ...parsed.data,
@@ -27,7 +27,7 @@ export async function GET() {
     });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Could not load the video library." },
+      { error: error instanceof Error ? error.message : "Could not load the sermon library." },
       { status: 502 },
     );
   }

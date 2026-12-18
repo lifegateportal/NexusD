@@ -3,10 +3,14 @@ import { z } from "zod";
 export const LibraryCoverImageTypeSchema = z.enum(["image/jpeg", "image/png", "image/webp"]);
 export const LibrarySectionSchema = z.enum([
   "featuredSermons",
+  "featuredMusic",
   "featuredShorts",
   "featuredBooks",
   "continueReading",
   "newReleases",
+  "newVideos",
+  "newMusic",
+  "newShorts",
   "myList",
   "allBooks",
   "topicCollections",
@@ -28,6 +32,15 @@ export const LibraryTopicCollectionSchema = z.object({
   "Topic collection resources must be unique.",
 );
 
+export const LibraryVideoDisplayOrderSchema = z.array(z.string().regex(/^[A-Za-z0-9_-]{11}$/))
+  .max(500)
+  .refine((ids) => new Set(ids).size === ids.length, "Video display order must be unique.");
+
+export const LibraryVideoDisplayOrderUpdateSchema = z.discriminatedUnion("contentType", [
+  z.object({ contentType: z.literal("sermon"), videoDisplayOrder: LibraryVideoDisplayOrderSchema }).strict(),
+  z.object({ contentType: z.literal("music"), musicVideoDisplayOrder: LibraryVideoDisplayOrderSchema }).strict(),
+]);
+
 export const LibraryBrandingSchema = z.object({
   title: z.string().trim().min(1).max(80).default("Pastor Josh Digital Library"),
   shortName: z.string().trim().min(1).max(16).default("PJDL"),
@@ -38,12 +51,20 @@ export const LibraryBrandingSchema = z.object({
   accentColor: z.enum(["amber", "cyan", "emerald", "rose", "violet"]).default("amber"),
   colorMode: z.enum(["dark", "light"]).default("dark"),
   askLibraryEnabled: z.boolean().default(true),
+  trailersEnabled: z.boolean().default(true),
+  welcomeSectionsVersion: z.literal(2).default(2),
   heroLayout: z.enum(["cinematic", "split", "simple"]).default("cinematic"),
   simpleCoverLayer: z.enum(["behind", "foreground"]).default("behind"),
   featuredSermonIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{11}$/))
     .max(8)
     .default([])
     .refine((ids) => new Set(ids).size === ids.length, "Featured sermon videos must be unique."),
+  featuredMusicVideoIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{11}$/))
+    .max(8)
+    .default([])
+    .refine((ids) => new Set(ids).size === ids.length, "Featured music videos must be unique."),
+  videoDisplayOrder: LibraryVideoDisplayOrderSchema.default([]),
+  musicVideoDisplayOrder: LibraryVideoDisplayOrderSchema.default([]),
   featuredShortSlugs: z.array(z.string().trim().min(1).max(100))
     .max(8)
     .default([])
@@ -57,8 +78,8 @@ export const LibraryBrandingSchema = z.object({
     .default([])
     .refine((collections) => new Set(collections.map((collection) => collection.id)).size === collections.length, "Topic collection IDs must be unique."),
   sections: z.array(LibrarySectionSchema)
-    .max(8)
-    .default(["featuredSermons", "featuredShorts", "featuredBooks", "continueReading", "newReleases", "myList", "allBooks", "topicCollections"])
+    .max(12)
+    .default(["featuredSermons", "featuredMusic", "featuredShorts", "featuredBooks", "continueReading", "newReleases", "newVideos", "newMusic", "newShorts", "myList", "allBooks", "topicCollections"])
     .refine((sections) => new Set(sections).size === sections.length, "Library sections must be unique."),
   coverImageUrl: z.string().url().nullable().default(null),
   logoImageUrl: z.string().url().nullable().default(null),
@@ -67,6 +88,7 @@ export const LibraryBrandingSchema = z.object({
 export const LibraryAppearanceUpdateSchema = LibraryBrandingSchema.omit({
   coverImageUrl: true,
   logoImageUrl: true,
+  welcomeSectionsVersion: true,
 }).strict();
 
 export type LibraryBranding = z.infer<typeof LibraryBrandingSchema>;

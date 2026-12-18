@@ -15,10 +15,14 @@ import {
 
 const SECTION_OPTIONS = [
   { value: "featuredSermons", label: "Featured Sermons" },
+  { value: "featuredMusic", label: "Featured Music" },
   { value: "featuredShorts", label: "Featured Shorts" },
   { value: "featuredBooks", label: "Featured Books" },
   { value: "continueReading", label: "Continue Reading" },
   { value: "newReleases", label: "New Releases" },
+  { value: "newVideos", label: "New Videos" },
+  { value: "newMusic", label: "New Music" },
+  { value: "newShorts", label: "New Shorts" },
   { value: "myList", label: "My Reading List" },
   { value: "allBooks", label: "All Books" },
   { value: "topicCollections", label: "Topic Collections" },
@@ -63,7 +67,7 @@ function orderedSections(sections: LibraryBranding["sections"]) {
 export default function LibraryAppearanceEditor({ initialBranding }: { initialBranding: LibraryBranding }) {
   const router = useRouter();
   const [branding, setBranding] = useState(initialBranding);
-  const [featureOptions, setFeatureOptions] = useState<LibraryFeatureOptions>({ books: [], videos: [], shorts: [], pastoralAnswers: [] });
+  const [featureOptions, setFeatureOptions] = useState<LibraryFeatureOptions>({ books: [], videos: [], music: [], shorts: [], pastoralAnswers: [] });
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -76,7 +80,7 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
         if (active) setFeatureOptions(options);
       })
       .catch((loadError: unknown) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load published books, sermons, and shorts.");
+        if (active) setError(loadError instanceof Error ? loadError.message : "Could not load published books, sermons, music, and shorts.");
       })
       .finally(() => {
         if (active) setOptionsLoading(false);
@@ -104,9 +108,13 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
         accentColor: branding.accentColor,
         colorMode: branding.colorMode,
         askLibraryEnabled: branding.askLibraryEnabled,
+        trailersEnabled: branding.trailersEnabled,
         heroLayout: branding.heroLayout,
         simpleCoverLayer: branding.simpleCoverLayer,
         featuredSermonIds: branding.featuredSermonIds,
+        featuredMusicVideoIds: branding.featuredMusicVideoIds,
+        videoDisplayOrder: branding.videoDisplayOrder,
+        musicVideoDisplayOrder: branding.musicVideoDisplayOrder,
         featuredShortSlugs: branding.featuredShortSlugs,
         featuredBookSlugs: branding.featuredBookSlugs,
         topicCollections: branding.topicCollections,
@@ -183,6 +191,13 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
       ? branding.featuredSermonIds.filter((id) => id !== videoId)
       : [...branding.featuredSermonIds, videoId];
     update("featuredSermonIds", ids);
+  }
+
+  function toggleFeaturedMusic(videoId: string) {
+    const ids = branding.featuredMusicVideoIds.includes(videoId)
+      ? branding.featuredMusicVideoIds.filter((id) => id !== videoId)
+      : [...branding.featuredMusicVideoIds, videoId];
+    update("featuredMusicVideoIds", ids);
   }
 
   function toggleFeaturedShort(slug: string) {
@@ -270,6 +285,21 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
             />
           </label>
 
+          <label className="flex min-h-14 cursor-pointer items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/40 p-3">
+            <input
+              type="checkbox"
+              checked={branding.trailersEnabled}
+              onChange={(event) => update("trailersEnabled", event.target.checked)}
+              className="mt-1 h-5 w-5 shrink-0 accent-cyan-400"
+            />
+            <span>
+              <span className="block text-sm font-semibold text-slate-200">Show Trailers publicly</span>
+              <span className="mt-1 block text-xs leading-relaxed text-slate-400">
+                When disabled, the public navigation and trailer pages are unavailable.
+              </span>
+            </span>
+          </label>
+
           <fieldset>
             <legend className="mb-2 text-sm font-medium text-slate-300">Hero layout</legend>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -345,11 +375,11 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
 
           <fieldset>
             <legend className="mb-1 text-sm font-medium text-slate-300">Welcome page features</legend>
-            <p className="mb-3 text-xs leading-relaxed text-slate-500">Choose up to {MAX_FEATURED_ITEMS} published items per group. Sermons and shorts default to recent items when none are selected; featured books show only the books you choose.</p>
+            <p className="mb-3 text-xs leading-relaxed text-slate-500">Choose up to {MAX_FEATURED_ITEMS} published items per group. Sermons, Music, and shorts default to recent items when none are selected; featured books show only the books you choose.</p>
             {optionsLoading ? (
               <p className="py-4 text-sm text-slate-400">Loading published features…</p>
             ) : (
-              <div className="grid gap-4 lg:grid-cols-3">
+              <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
                 <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
                   <h3 className="mb-2 text-sm font-semibold text-slate-200">Books</h3>
                   {featureOptions.books.length ? (
@@ -393,6 +423,28 @@ export default function LibraryAppearanceEditor({ initialBranding }: { initialBr
                       })}
                     </div>
                   ) : <p className="py-3 text-sm text-slate-500">No published sermon videos are available yet.</p>}
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+                  <h3 className="mb-2 text-sm font-semibold text-slate-200">Music videos</h3>
+                  {featureOptions.music.length ? (
+                    <div className="max-h-64 space-y-1 overflow-y-auto">
+                      {featureOptions.music.map((video) => {
+                        const checked = branding.featuredMusicVideoIds.includes(video.videoId);
+                        return (
+                          <label key={video.videoId} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-lg px-2 text-sm text-slate-300 hover:bg-slate-900">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!checked && branding.featuredMusicVideoIds.length >= MAX_FEATURED_ITEMS}
+                              onChange={() => toggleFeaturedMusic(video.videoId)}
+                              className="h-4 w-4 accent-cyan-400"
+                            />
+                            <span className="line-clamp-2">{video.title}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : <p className="py-3 text-sm text-slate-500">No published Music videos are available yet.</p>}
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
                   <h3 className="mb-2 text-sm font-semibold text-slate-200">Shorts</h3>

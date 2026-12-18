@@ -8,6 +8,7 @@ import {
   removeLibraryCover,
   saveLibraryAppearance,
   saveLibraryCover,
+  saveLibraryVideoDisplayOrder,
 } from "@/lib/library-branding-store";
 import {
   LibraryAppearanceUpdateSchema,
@@ -114,6 +115,28 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Could not save PJDL appearance settings." },
       { status: 500 },
+    );
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  if (!authConfigured()) return authRequiredResponse();
+  let input: unknown;
+  try {
+    input = await request.json() as unknown;
+  } catch {
+    return NextResponse.json({ error: "Invalid public video order." }, { status: 400 });
+  }
+  try {
+    const branding = await saveLibraryVideoDisplayOrder(input);
+    revalidatePath("/library");
+    revalidatePath("/library/videos");
+    revalidatePath("/library/music");
+    return jsonResponse(branding);
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Could not save public video order." },
+      { status: 400 },
     );
   }
 }

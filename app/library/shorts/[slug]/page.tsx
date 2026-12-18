@@ -3,6 +3,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import ShortsPlayer from "@/app/components/ShortsPlayer";
+import CommunityFeedback from "../../CommunityFeedback";
 import LibraryNav from "../../LibraryNav";
 import { readPublicShort } from "@/lib/shorts-store";
 import { getShortThumbnailUrl } from "@/lib/short-video-utils";
@@ -104,6 +105,10 @@ export default async function LibraryShortPage({ params }: Props) {
           <p className="mt-4 text-center text-xs text-slate-500">
             {project.source.type === "youtube" ? "Playback provided by YouTube." : "Published video source."}
           </p>
+          <section className="mt-8 border-t border-slate-800 pt-5">
+            <h2 className="mb-4 text-lg font-bold text-white">Comments and likes</h2>
+            <CommunityFeedback resource={{ type: "short", id: project.slug }} />
+          </section>
         </article>
       </main>
     </div>

@@ -16,9 +16,11 @@ const PlaylistOrdersSchema = z.record(
 const PlaylistNameOrderSchema = z.array(z.string().trim().min(1).max(60))
   .max(6000)
   .refine((playlists) => new Set(playlists).size === playlists.length, "Playlist names must be unique.");
+export const LibraryVideoTypeSchema = z.enum(["sermon", "music"]);
 
 export const LibraryVideoSchema = z.object({
   videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+  contentType: LibraryVideoTypeSchema.default("sermon"),
   title: z.string().trim().min(1).max(200),
   youtubeUrl: z.string().url(),
   addedAt: z.string().datetime(),
@@ -48,6 +50,7 @@ export const DirectorVideoStatusSchema = z.enum([
 
 export const DirectorVideoSchema = z.object({
   videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+  contentType: LibraryVideoTypeSchema.default("sermon"),
   title: z.string().trim().min(1).max(200),
   youtubeUrl: z.string().url(),
   status: DirectorVideoStatusSchema,
@@ -77,9 +80,14 @@ export type LibraryVideoRecord = z.infer<typeof LibraryVideoRecordSchema>;
 export type DirectorVideo = z.infer<typeof DirectorVideoSchema>;
 
 export function isSermonClip(
-  video: Pick<LibraryVideo, "sermonStartSeconds" | "sermonEndSeconds">,
+  video: Pick<LibraryVideo, "contentType" | "sermonStartSeconds" | "sermonEndSeconds">,
 ): boolean {
-  return video.sermonStartSeconds !== undefined
+  return video.contentType === "sermon"
+    && video.sermonStartSeconds !== undefined
     && video.sermonEndSeconds !== undefined
     && video.sermonEndSeconds > video.sermonStartSeconds;
+}
+
+export function isMusicVideo(video: Pick<LibraryVideo, "contentType">): boolean {
+  return video.contentType === "music";
 }

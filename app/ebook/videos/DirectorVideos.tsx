@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, PointerEvent } from "react";
 import { z } from "zod";
 import LibraryYouTubePlayer from "@/app/components/LibraryYouTubePlayer";
+import LibraryVideoOrderEditor from "@/app/ebook/library/LibraryVideoOrderEditor";
 import { DirectorVideoCatalogSchema, LibraryVideoSegmentSchema } from "@/lib/schemas/library-video";
 import { YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
 
@@ -177,7 +178,7 @@ function formatCaptionDraft(segments: Array<z.infer<typeof LibraryVideoSegmentSc
     .join("\n");
 }
 
-export default function DirectorVideos() {
+export default function DirectorVideos({ initialVideoOrder }: { initialVideoOrder: string[] }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loading, setLoading] = useState(true);
   const [discovering, setDiscovering] = useState(false);
@@ -421,7 +422,7 @@ export default function DirectorVideos() {
     }
   }
 
-  const videos = catalog?.videos ?? [];
+  const videos = (catalog?.videos ?? []).filter((video) => video.contentType === "sermon");
   const publishedVideos = videos.filter((video) => video.status === "published");
   const availablePlaylists = [...new Set(publishedVideos.flatMap((video) => video.playlists))]
     .sort((left, right) => left.localeCompare(right));
@@ -640,6 +641,7 @@ export default function DirectorVideos() {
           </div>
         )}
       </section>
+      <LibraryVideoOrderEditor initialOrder={initialVideoOrder} />
       <section className="max-h-[38rem] space-y-4 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/30 p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>

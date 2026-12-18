@@ -5,6 +5,7 @@ import {
   LibraryAppearanceUpdateSchema,
   LibraryBrandingSchema,
   LibraryCoverImageTypeSchema,
+  LibraryVideoDisplayOrderUpdateSchema,
   type LibraryBranding,
 } from "@/lib/schemas/library-branding";
 
@@ -14,7 +15,8 @@ const BRANDING_KEY = "published/pjdl/branding.json";
 const COVER_IMAGE_PREFIX = "published/pjdl/hero-covers/";
 const LOGO_IMAGE_PREFIX = "published/pjdl/logos/";
 const MAX_COVER_BYTES = 10 * 1024 * 1024;
-const DEFAULT_WELCOME_SECTIONS = ["featuredSermons", "featuredShorts", "featuredBooks"] as const;
+const VERSION_ONE_WELCOME_SECTIONS = ["newVideos", "newShorts"] as const;
+const VERSION_TWO_WELCOME_SECTIONS = ["featuredMusic", "newMusic"] as const;
 const DEFAULT_BRANDING = LibraryBrandingSchema.parse({});
 
 function getStorageConfig() {
@@ -42,16 +44,25 @@ function isPjdlImageUrl(value: string, publicUrl: string, prefix: string): boole
 
 function parseBranding(value: unknown, publicUrl?: string): LibraryBranding {
   let input = value;
-  if (typeof value === "object" && value !== null && "sections" in value) {
-    const sections = LibraryBrandingSchema.shape.sections.safeParse(value.sections);
-    if (sections.success) {
-      input = {
-        ...value,
-        sections: [
-          ...DEFAULT_WELCOME_SECTIONS.filter((section) => !sections.data.includes(section)),
-          ...sections.data,
-        ],
-      };
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const stored = value as Record<string, unknown>;
+    const storedVersion = typeof stored.welcomeSectionsVersion === "number" ? stored.welcomeSectionsVersion : 0;
+    if (storedVersion < 2 && "sections" in stored) {
+      const sections = LibraryBrandingSchema.shape.sections.safeParse(stored.sections);
+      if (sections.success) {
+        const migratedSections = [...sections.data];
+        const sectionsToAdd = storedVersion < 1
+          ? [...VERSION_ONE_WELCOME_SECTIONS, ...VERSION_TWO_WELCOME_SECTIONS]
+          : VERSION_TWO_WELCOME_SECTIONS;
+        for (const section of sectionsToAdd) {
+          if (!migratedSections.includes(section)) migratedSections.push(section);
+        }
+        input = {
+          ...stored,
+          welcomeSectionsVersion: 2,
+          sections: migratedSections,
+        };
+      }
     }
   }
   const branding = LibraryBrandingSchema.parse(input);
@@ -109,6 +120,14 @@ export async function saveLibraryAppearance(input: unknown): Promise<LibraryBran
   const appearance = LibraryAppearanceUpdateSchema.parse(input);
   const current = await readLibraryBranding();
   return writeLibraryBranding({ ...current, ...appearance });
+}
+
+export async function saveLibraryVideoDisplayOrder(input: unknown): Promise<LibraryBranding> {
+  const parsed = LibraryVideoDisplayOrderUpdateSchema.parse(input);
+  const current = await readLibraryBranding();
+  return writeLibraryBranding(parsed.contentType === "sermon"
+    ? { ...current, videoDisplayOrder: parsed.videoDisplayOrder }
+    : { ...current, musicVideoDisplayOrder: parsed.musicVideoDisplayOrder });
 }
 
 export async function saveLibraryCover(file: File): Promise<LibraryBranding> {

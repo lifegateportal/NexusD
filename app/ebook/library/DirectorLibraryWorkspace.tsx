@@ -7,9 +7,10 @@ import { NexusNav } from "@/app/components/NexusNav";
 import DirectorPastoralQa from "@/app/ebook/faqs/DirectorPastoralQa";
 import VideoWorkspace from "@/app/ebook/videos/VideoWorkspace";
 import LibraryAppearanceEditor from "./LibraryAppearanceEditor";
+import LibraryCommunityStudio from "./LibraryCommunityStudio";
 import type { LibraryBranding } from "@/lib/schemas/library-branding";
 
-type LibrarySection = "faqs" | "videos" | "appearance";
+type LibrarySection = "faqs" | "videos" | "appearance" | "community";
 
 export default function DirectorLibraryWorkspace({
   initialSection,
@@ -49,12 +50,12 @@ export default function DirectorLibraryWorkspace({
               Library Traffic
             </Link>
             <Link
-              href="/library"
+              href="/library/contact"
               target="_blank"
               rel="noreferrer"
               className="ml-3 mt-4 inline-flex min-h-12 items-center rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200"
             >
-              Preview public library
+              Preview contact page
             </Link>
           </header>
 
@@ -63,6 +64,7 @@ export default function DirectorLibraryWorkspace({
               ["faqs", "Pastoral answers"],
               ["videos", "Video Studio"],
               ["appearance", "Appearance"],
+              ["community", "Community"],
             ] as const).map(([value, label]) => (
               <button
                 key={value}
@@ -100,7 +102,12 @@ export default function DirectorLibraryWorkspace({
             aria-labelledby="director-library-tab-videos"
             hidden={section !== "videos"}
           >
-            {section === "videos" && <VideoWorkspace />}
+            {section === "videos" && (
+              <VideoWorkspace
+                initialVideoOrder={initialBranding.videoDisplayOrder}
+                initialMusicOrder={initialBranding.musicVideoDisplayOrder}
+              />
+            )}
           </section>
           <section
             id="director-library-panel-appearance"
@@ -109,6 +116,14 @@ export default function DirectorLibraryWorkspace({
             hidden={section !== "appearance"}
           >
             {section === "appearance" && <LibraryAppearanceEditor initialBranding={initialBranding} />}
+          </section>
+          <section
+            id="director-library-panel-community"
+            role="tabpanel"
+            aria-labelledby="director-library-tab-community"
+            hidden={section !== "community"}
+          >
+            {section === "community" && <LibraryCommunityStudio />}
           </section>
         </div>
       </main>

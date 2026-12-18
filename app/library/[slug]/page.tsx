@@ -5,6 +5,7 @@ import { PublishedCatalogSchema } from "@/lib/schemas/published-book";
 import { getBookPreviewBlocks } from "@/lib/ebook-markdown";
 import ReadingListButton from "./ReadingListButton";
 import { DownloadButton } from "./DownloadButton";
+import CommunityFeedback from "../CommunityFeedback";
 
 export const revalidate = 60;
 
@@ -288,6 +289,11 @@ export default async function BookLandingPage({
                   </li>
                 ))}
               </ol>
+            </section>
+
+            <section className="border-t border-slate-800 pt-6">
+              <h2 className="mb-3 text-lg font-bold text-white">Reader feedback</h2>
+              <CommunityFeedback resource={{ type: "book", id: slug }} />
             </section>
           </div>
 

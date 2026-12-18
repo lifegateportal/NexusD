@@ -12,7 +12,7 @@ export default async function DirectorLibraryPage({
   searchParams: Promise<{ section?: string }>;
 }) {
   const { section } = await searchParams;
-  const initialSection = section === "videos" || section === "appearance" ? section : "faqs";
+  const initialSection = section === "videos" || section === "appearance" || section === "community" ? section : "faqs";
   const initialBranding = await readLibraryBranding();
   return <DirectorLibraryWorkspace initialSection={initialSection} initialBranding={initialBranding} />;
 }

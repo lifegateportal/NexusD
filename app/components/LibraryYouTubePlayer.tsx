@@ -27,7 +27,7 @@ export default function LibraryYouTubePlayer({
   videoId,
   title,
   startSeconds = 0,
-  endSeconds = 0,
+  endSeconds,
   initialTimeSeconds,
   editing = false,
   onSetStart,
@@ -53,7 +53,7 @@ export default function LibraryYouTubePlayer({
   boundsRef.current = { startSeconds, endSeconds, initialTimeSeconds, editing };
 
   const timelineStart = editing ? 0 : startSeconds;
-  const timelineEnd = editing ? duration || endSeconds : endSeconds;
+  const timelineEnd = editing ? duration || endSeconds || 0 : endSeconds ?? duration;
   const seekEnd = Math.max(timelineStart + 0.1, timelineEnd);
   const fullscreenWidth = viewportBounds
     ? Math.min(viewportBounds.width, viewportBounds.height * 16 / 9)
@@ -119,7 +119,7 @@ export default function LibraryYouTubePlayer({
               if (!Number.isFinite(time)) return;
               if (!seekingRef.current) setCurrentTime(time);
               const bounds = boundsRef.current;
-              if (!bounds.editing && time >= bounds.endSeconds) {
+              if (!bounds.editing && bounds.endSeconds !== undefined && time >= bounds.endSeconds) {
                 if (activePlayer.getPlayerState() === api.PlayerState.PLAYING) {
                   activePlayer.pauseVideo();
                 }
