@@ -260,7 +260,7 @@ export async function POST(req: NextRequest) {
       ? `${R2_PUBLIC_URL.replace(/\/$/, "")}/published/${slug}/manifest.json`
       : null;
 
-    revalidatePath("/library");
+    revalidatePath("/library", "layout");
 
     return NextResponse.json({ slug, publicUrl }, { status: 200 });
   } catch (err) {
@@ -337,7 +337,7 @@ export async function PATCH(req: NextRequest) {
       }),
     );
 
-    revalidatePath("/library");
+    revalidatePath("/library", "layout");
 
     return NextResponse.json({ slug, updatedAt: now }, { status: 200 });
   } catch (err) {
@@ -416,8 +416,8 @@ export async function DELETE(req: NextRequest) {
       }),
     ).catch(() => { /* best-effort — file may not exist */ });
 
-    // 3. Bust the Next.js ISR cache so the library page reflects the removal immediately
-    revalidatePath("/library");
+    // 3. Bust the Next.js ISR cache so every library route reflects the removal.
+    revalidatePath("/library", "layout");
 
     return NextResponse.json({ slug }, { status: 200 });
   } catch (err) {
