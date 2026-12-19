@@ -6,7 +6,7 @@ import { readLibraryBranding } from "@/lib/library-branding-store";
 export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Ask the Library | Pastor Josh Digital Library",
-  description: "Ask questions answered only from published books and video transcripts.",
+  description: "Ask questions answered only from published books and sermon transcripts.",
 };
 
 export default async function LibraryAskPage() {
@@ -24,10 +24,10 @@ export default async function LibraryAskPage() {
               <h1 className="text-lg font-bold tracking-tight text-white lg:mt-1 lg:text-2xl">Ask the library</h1>
             </div>
             <p className="hidden text-right text-xs text-slate-400 sm:block lg:text-sm">
-              Published books + video transcripts
+              Published books + sermon transcripts
             </p>
           </div>
-          <p className="mt-1 hidden text-sm text-slate-400 lg:block">Answers come only from the published books and indexed video transcripts.</p>
+          <p className="mt-1 hidden text-sm text-slate-400 lg:block">Answers come only from published books and sermon transcripts.</p>
         </header>
         <LibraryAssistant />
       </main>

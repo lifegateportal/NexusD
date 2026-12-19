@@ -4,16 +4,37 @@ import { readLibraryBranding } from "@/lib/library-branding-store";
 
 const links = [
   { href: "/library", label: "Welcome", icon: "⌂" },
-  { href: "/library/about", label: "About", icon: "i" },
+  { href: "/library/about", label: "About", icon: "info-circle" },
   { href: "/library/books", label: "Books", icon: "▤" },
   { href: "/library/ask", label: "Ask the library", icon: "✳" },
-  { href: "/library/faqs", label: "Pastoral answers", icon: "?" },
+  { href: "/library/faqs", label: "Pastoral answers", icon: "message" },
   { href: "/library/videos", label: "Sermons", icon: "▣" },
   { href: "/library/music", label: "Music", icon: "♫" },
   { href: "/library/shorts", label: "Shorts", icon: "ϟ" },
   { href: "/library/trailers", label: "Trailers", icon: "▦" },
   { href: "/library/contact", label: "Contact", icon: "@" },
 ];
+
+function NavIcon({ icon }: { icon: string }) {
+  if (icon === "info-circle") {
+    return (
+      <svg className="mx-auto h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v5" />
+        <circle cx="12" cy="8" r="0.7" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+  if (icon === "message") {
+    return (
+      <svg className="mx-auto h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+        <path d="M8 12h.01M12 12h.01M16 12h.01" />
+      </svg>
+    );
+  }
+  return icon;
+}
 
 const ACCENT_ICON: Record<LibraryBranding["accentColor"], string> = {
   amber: "text-amber-500",
@@ -65,7 +86,7 @@ export default async function LibraryNav({
               href={link.href}
               className={`flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm font-medium transition ${navText}`}
             >
-              <span aria-hidden className={`w-6 text-center text-lg ${accent}`}>{link.icon}</span>
+              <span aria-hidden className={`w-6 text-center text-lg ${accent}`}><NavIcon icon={link.icon} /></span>
               {link.label}
             </Link>
           ))}
@@ -89,7 +110,7 @@ export default async function LibraryNav({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={branding.logoImageUrl} alt="" className="h-6 max-w-10 object-contain" />
             ) : (
-              <span aria-hidden className={`text-lg leading-5 ${accent}`}>{link.icon}</span>
+              <span aria-hidden className={`text-lg leading-5 ${accent}`}><NavIcon icon={link.icon} /></span>
             )}
             <span>{link.label}</span>
           </Link>

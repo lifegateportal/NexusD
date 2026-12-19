@@ -136,6 +136,24 @@ function MarkdownMessage({
       continue;
     }
 
+    if (/^>\s?/.test(line)) {
+      const quoteStart = index;
+      const quoteLines: string[] = [];
+      while (index < lines.length && /^>\s?/.test(lines[index].trim())) {
+        quoteLines.push(lines[index].trim().replace(/^>\s?/, ""));
+        index += 1;
+      }
+      blocks.push(
+        <blockquote
+          key={`quote-${quoteStart}`}
+          className="my-3 border-l-2 border-amber-500/60 pl-3 text-slate-300"
+        >
+          {renderInlineMarkdown(quoteLines.join(" "), `quote-${quoteStart}`, sourcePrefix, sources)}
+        </blockquote>,
+      );
+      continue;
+    }
+
     const heading = line.match(/^(#{1,3})\s+(.+)$/)
       ?? line.match(/^\*\*([^*]+)\*\*$/);
     if (heading) {
@@ -194,6 +212,7 @@ function MarkdownMessage({
       if (paragraph.length > 0 && (
         /^#{1,3}\s+/.test(next)
         || /^\*\*([^*]+)\*\*$/.test(next)
+        || /^>\s?/.test(next)
         || /^[-*]\s+/.test(next)
         || /^\d+[.)]\s+/.test(next)
       )) break;
@@ -718,7 +737,7 @@ export default function LibraryAssistant() {
             >
               <option value="all">All</option>
               <option value="books">Books</option>
-              <option value="videos">Videos</option>
+              <option value="videos">Sermons</option>
             </select>
           </label>
         </div>
@@ -756,7 +775,7 @@ export default function LibraryAssistant() {
             >
               <option value="all">All library</option>
               <option value="books">Books</option>
-              <option value="videos">Videos</option>
+              <option value="videos">Sermons</option>
             </select>
           </label>
           <span className="ml-auto text-xs text-emerald-400" role="status">
@@ -1035,10 +1054,10 @@ export default function LibraryAssistant() {
             {selectedChapter && scope !== "videos"
               ? `Working from ${selectedChapter.bookTitle}, Chapter ${selectedChapter.chapterNumber}…`
               : scope === "videos"
-                ? "Searching published video transcripts…"
+                ? "Searching published sermons…"
                 : scope === "books"
                   ? "Searching published books…"
-                  : "Searching books and video transcripts…"}
+                  : "Searching books and sermons…"}
           </p>
         )}
         {error && <p className="rounded-xl border border-rose-900/70 bg-rose-950/40 p-3 text-sm text-rose-200" role="alert">{error}</p>}
