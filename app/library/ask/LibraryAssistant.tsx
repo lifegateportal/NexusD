@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { z } from "zod";
 import {
@@ -18,6 +18,7 @@ const SourceSchema = LibraryFaqSourceSchema;
 const AnswerSchema = z.object({
   answer: z.string(),
   sources: z.array(SourceSchema),
+  warning: z.string().trim().min(1).max(800).optional(),
 }).strict();
 
 const MessageSchema = z.object({
@@ -26,6 +27,7 @@ const MessageSchema = z.object({
   sources: z.array(SourceSchema).optional(),
   outline: z.boolean().optional(),
   transcript: z.boolean().optional(),
+  warning: z.string().trim().min(1).max(800).optional(),
   artifactTitle: z.string().min(1).max(300).optional(),
 }).strict();
 
@@ -268,6 +270,7 @@ export default function LibraryAssistant() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
+  const chatScrollAreaRef = useRef<HTMLElement | null>(null);
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState("");
   const [storageReady, setStorageReady] = useState(false);
@@ -288,7 +291,7 @@ export default function LibraryAssistant() {
   const [videoCatalogLoading, setVideoCatalogLoading] = useState(false);
   const [videoCatalogLoaded, setVideoCatalogLoaded] = useState(false);
   const [videoPreview, setVideoPreview] = useState<{ videoId: string; title: string; startSeconds: number; key: number } | null>(null);
-  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
 
   const activeConversation = useMemo(
     () => conversations.find((conversation) => conversation.id === activeId) ?? null,
@@ -299,6 +302,12 @@ export default function LibraryAssistant() {
   const selectedChapter = chaptersInSelectedBook.find(
     (chapter) => String(chapter.chapterNumber) === selectedChapterNumber,
   ) ?? null;
+
+  useEffect(() => {
+    const scrollArea = chatScrollAreaRef.current;
+    if (!scrollArea) return;
+    scrollArea.scrollTo({ top: scrollArea.scrollHeight, behavior: "smooth" });
+  }, [activeId, activeConversation?.messages.length, busy, error]);
 
   useEffect(() => {
     try {
@@ -415,6 +424,7 @@ export default function LibraryAssistant() {
     setError("");
     setHistoryOpen(false);
     setOutlinePickerOpen(false);
+    setToolsOpen(false);
   }
 
   function refreshSavedChats() {
@@ -521,6 +531,10 @@ export default function LibraryAssistant() {
           query,
           purpose,
           scope: requestScope,
+          history: conversation.messages.slice(-8).map(({ role, content }) => ({
+            role,
+            content: content.slice(0, 3000),
+          })),
           ...(videoId ? { videoId } : {}),
           ...(requestChapter ? {
             chapter: {
@@ -544,6 +558,7 @@ export default function LibraryAssistant() {
           role: "assistant",
           content: parsed.data.answer,
           sources: parsed.data.sources,
+            ...(parsed.data.warning ? { warning: parsed.data.warning } : {}),
           outline: isOutline,
           ...(purpose === "video-transcript" ? {
             transcript: true,
@@ -688,11 +703,11 @@ export default function LibraryAssistant() {
           </button>
           <button
             type="button"
-            onClick={() => setMobileToolsOpen((open) => !open)}
-            aria-expanded={mobileToolsOpen}
+            onClick={() => setToolsOpen((open) => !open)}
+            aria-expanded={toolsOpen}
             className="min-h-12 rounded-xl border border-slate-700 px-2 text-xs font-semibold text-slate-200"
           >
-            {mobileToolsOpen ? "Close tools" : "Tools"}
+            {toolsOpen ? "Close tools" : "Tools"}
           </button>
           <label>
             <span className="sr-only">Search scope</span>
@@ -707,7 +722,7 @@ export default function LibraryAssistant() {
             </select>
           </label>
         </div>
-        <div className="hidden grid-cols-3 gap-2 lg:flex lg:flex-wrap">
+        <div className="hidden items-center gap-2 lg:flex">
           <button
             type="button"
             onClick={createNewChat}
@@ -726,58 +741,36 @@ export default function LibraryAssistant() {
           </button>
           <button
             type="button"
-            onClick={() => { setOutlinePickerOpen((open) => !open); setHistoryOpen(false); }}
-            className="min-h-12 min-w-fit whitespace-nowrap rounded-xl border border-emerald-500/50 px-4 text-sm font-semibold text-emerald-300"
-            aria-expanded={outlinePickerOpen}
+            onClick={() => setToolsOpen((open) => !open)}
+            className="min-h-12 min-w-fit whitespace-nowrap rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200"
+            aria-expanded={toolsOpen}
           >
-            {outlinePickerOpen ? "Close outline setup" : "Choose chapter"}
+            {toolsOpen ? "Close tools" : "Tools"}
           </button>
+          <label className="flex min-w-0 items-center gap-2">
+            <span className="text-xs font-semibold text-slate-400">Search</span>
+            <select
+              value={scope}
+              onChange={(event) => setScope(event.target.value as SearchScope)}
+              className="min-h-12 max-w-40 rounded-xl border border-slate-700 bg-slate-900 px-3 text-base font-semibold text-slate-200"
+            >
+              <option value="all">All library</option>
+              <option value="books">Books</option>
+              <option value="videos">Videos</option>
+            </select>
+          </label>
           <span className="ml-auto text-xs text-emerald-400" role="status">
             {storageReady && !storageError ? "Saved locally" : storageReady ? "Not saved" : "Loading chats…"}
           </span>
         </div>
-        <div className="mt-2 hidden flex-wrap items-center gap-2 lg:flex">
-          <span className="mr-1 text-xs font-semibold text-slate-400">Search:</span>
-          {([
-            ["all", "All library"],
-            ["books", "Books"],
-            ["videos", "Videos"],
-          ] as const).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setScope(value)}
-              aria-pressed={scope === value}
-              className={`min-h-12 rounded-xl border px-4 text-sm font-semibold ${
-                scope === value
-                  ? "border-amber-400 bg-amber-500/15 text-amber-200"
-                  : "border-slate-700 text-slate-300"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              const nextOpen = !videoToolsOpen;
-              setVideoToolsOpen(nextOpen);
-              if (nextOpen) void loadPublishedVideos();
-            }}
-            aria-expanded={videoToolsOpen}
-            className="min-h-12 rounded-xl border border-cyan-800 px-4 text-sm font-semibold text-cyan-200"
-          >
-            Video sermon transcript & outline
-          </button>
-        </div>
-        {mobileToolsOpen && (
-          <div className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-2 lg:hidden">
-            <div className="grid grid-cols-2 gap-2">
+        {toolsOpen && (
+          <div className="mt-2 rounded-xl border border-slate-800 bg-slate-900/70 p-2">
+            <div className="grid grid-cols-2 gap-2 lg:max-w-2xl">
               <button
                 type="button"
                 onClick={() => { setHistoryOpen((open) => !open); setOutlinePickerOpen(false); }}
                 aria-expanded={historyOpen}
-                className="min-h-12 rounded-xl border border-slate-700 px-3 text-sm font-semibold text-slate-200"
+                className="min-h-12 rounded-xl border border-slate-700 px-3 text-sm font-semibold text-slate-200 lg:hidden"
               >
                 Saved chats ({conversations.length})
               </button>
@@ -797,7 +790,7 @@ export default function LibraryAssistant() {
                   if (nextOpen) void loadPublishedVideos();
                 }}
                 aria-expanded={videoToolsOpen}
-                className="col-span-2 min-h-12 rounded-xl border border-cyan-800 px-3 text-sm font-semibold text-cyan-200"
+                className="col-span-2 min-h-12 rounded-xl border border-cyan-800 px-3 text-sm font-semibold text-cyan-200 lg:col-span-1"
               >
                 Video sermon transcript & outline
               </button>
@@ -941,6 +934,7 @@ export default function LibraryAssistant() {
         )}
       </div>
       <section
+        ref={chatScrollAreaRef}
         aria-live="polite"
         className="min-h-0 flex-1 space-y-5 overflow-y-auto py-6"
       >
@@ -992,6 +986,11 @@ export default function LibraryAssistant() {
                 ? <MarkdownMessage content={message.content} sourcePrefix={String(index)} sources={message.sources ?? []} />
                 : <p className="whitespace-pre-wrap">{message.content}</p>}
             </div>
+            {message.role === "assistant" && message.warning && (
+              <p role="status" className="mt-2 rounded-xl border border-amber-900/70 bg-amber-950/30 p-3 text-xs text-amber-200">
+                {message.warning}
+              </p>
+            )}
             {message.role === "assistant" && message.outline && message.artifactTitle && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {(["docx", "pdf"] as const).map((format) => {
