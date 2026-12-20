@@ -182,6 +182,18 @@ const TRANSLATION_ALIASES: Array<{ pattern: RegExp; code: BibleTranslationCode }
   { pattern: /\bthe\s+message\b|\bmsg\b/i, code: "msg" },
 ];
 
+const UNSUPPORTED_TRANSLATION_ALIASES = [
+  { pattern: /\benglish\s+standard\s+version\b|\besv\b/i, label: "ESV" },
+  { pattern: /\bnew\s+american\s+standard\s+bible\b|\bnasb\b/i, label: "NASB" },
+  { pattern: /\bchristian\s+standard\s+bible\b|\bcsb\b/i, label: "CSB" },
+  { pattern: /\bnew\s+revised\s+standard\s+version\b|\bnrsv\b/i, label: "NRSV" },
+  { pattern: /\brevised\s+standard\s+version\b|\brsv\b/i, label: "RSV" },
+  { pattern: /\bcontemporary\s+english\s+version\b|\bcev\b/i, label: "CEV" },
+  { pattern: /\bgood\s+news\s+translation\b|\bgnt\b/i, label: "GNT" },
+  { pattern: /\bnew\s+english\s+translation\b|\bnet\b/i, label: "NET" },
+  { pattern: /\bholman\s+christian\s+standard\s+bible\b|\bhcsb\b/i, label: "HCSB" },
+] as const;
+
 function detectTranslationFromSpeech(text: string): BibleTranslationCode | null {
   for (const alias of TRANSLATION_ALIASES) {
     if (alias.pattern.test(text)) return alias.code;
@@ -197,8 +209,22 @@ function splitReferenceAndTranslation(raw: string, fallback: BibleTranslationCod
     const start = match.index ?? -1;
     const token = match[0];
     if (start < 0) continue;
-    const cleaned = `${trimmed.slice(0, start)} ${trimmed.slice(start + token.length)}`.replace(/\s+/g, " ").trim();
+    const cleaned = `${trimmed.slice(0, start)} ${trimmed.slice(start + token.length)}`
+      .replace(/\(\s*\)/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
     if (cleaned) return { reference: cleaned, translation: alias.code };
+  }
+  for (const alias of UNSUPPORTED_TRANSLATION_ALIASES) {
+    const match = trimmed.match(alias.pattern);
+    if (!match) continue;
+    const start = match.index ?? -1;
+    if (start < 0) continue;
+    const cleaned = `${trimmed.slice(0, start)} ${trimmed.slice(start + match[0].length)}`
+      .replace(/\(\s*\)/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned) return { reference: cleaned, translation: "kjv" };
   }
   return { reference: trimmed, translation: fallback };
 }
@@ -279,27 +305,219 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#039;");
 }
 
+type SermonMarkdownListItem = { text: string; number?: number; children: SermonMarkdownList[] };
+
+type SermonMarkdownList = {
+  kind: "ordered" | "unordered";
+  items: SermonMarkdownListItem[];
+};
+
+type SermonMarkdownListLine = {
+  indent: number;
+  kind: SermonMarkdownList["kind"];
+  number?: number;
+  text: string;
+};
+
+function parseSermonMarkdownListLine(candidate: string): SermonMarkdownListLine | null {
+  const match = candidate.match(/^(\s*)((?:[-*+])|(?:\d+[.)]))\s+(.+)$/);
+  if (!match) return null;
+  const number = /^\d/.test(match[2]) ? Number.parseInt(match[2], 10) : undefined;
+  return {
+    indent: match[1].replace(/\t/g, "    ").length,
+    kind: number === undefined ? "unordered" : "ordered",
+    number,
+    text: match[3],
+  };
+}
+
+function renderMarkdownInline(text: string): string {
+  const translation = TRANSLATION_ALIASES.find((alias) => alias.pattern.test(text))?.code
+    ?? UNSUPPORTED_TRANSLATION_ALIASES.find((alias) => alias.pattern.test(text))?.label.toLowerCase();
+  let html = escapeHtml(text);
+
+  html = html.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, "$1");
+  html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label: string, url: string) => {
+    if (!/^https?:\/\//i.test(url)) return label;
+    return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="text-cyan-300 underline">${label}</a>`;
+  });
+  html = html.replace(/`([^`]+)`/g, '<code class="rounded bg-slate-800 px-1">$1</code>');
+  html = html.replace(/~~(.+?)~~/g, "<del>$1</del>");
+  html = html.replace(/(\*\*|__)(.+?)\1/g, '<strong class="text-slate-100">$2</strong>');
+  html = html.replace(/(^|[\s([{])(\*|_)([^*_]+)\2(?=$|[\s)\]},.!?:])/g, "$1<em>$3</em>");
+  html = html.replace(/(^|[\s([{])([*_~`]+)(?=\S)/g, "$1");
+  html = html.replace(/(\S)([*_~`]+)(?=$|[\s)\]},.!?:])/g, "$1");
+
+  return html.replace(SCRIPTURE_REF_REGEX, (reference) => {
+    const safeReference = escapeHtml(reference);
+    const translationAttribute = translation ? ` data-scripture-translation="${translation}"` : "";
+    return `<button type="button" data-scripture-reference="${safeReference}"${translationAttribute} class="inline-flex min-h-12 items-center rounded px-1 text-cyan-300 underline decoration-dotted underline-offset-4">${safeReference}</button>`;
+  });
+}
+
+function parseMarkdownListBlock(
+  lines: SermonMarkdownListLine[],
+  numbering: number[],
+  continuesNumbering: boolean,
+): SermonMarkdownList[] {
+  const roots: SermonMarkdownList[] = [];
+  const listStack: SermonMarkdownList[] = [];
+  const itemStack: SermonMarkdownListItem[] = [];
+  const indentLevels = [...new Set(lines.map((line) => line.indent))].sort((a, b) => a - b);
+  const levelByIndent = new Map(indentLevels.map((indent, level) => [indent, level]));
+
+  lines.forEach((line) => {
+    let depth = levelByIndent.get(line.indent) ?? 0;
+    depth = Math.min(depth, itemStack.length);
+    while (depth > 0 && !itemStack[depth - 1]) depth -= 1;
+    listStack.length = Math.min(listStack.length, depth + 1);
+    itemStack.length = Math.min(itemStack.length, depth);
+
+    let list = listStack[depth];
+    if (!list || list.kind !== line.kind) {
+      list = { kind: line.kind, items: [] };
+      if (depth === 0) roots.push(list);
+      else itemStack[depth - 1]?.children.push(list);
+      listStack[depth] = list;
+    }
+
+    let number: number | undefined;
+    if (line.kind === "ordered") {
+      const previous = numbering[depth];
+      if (depth === 0 && list.items.length === 0 && previous !== undefined && !continuesNumbering && line.number === 1) {
+        number = 1;
+      } else if (previous === undefined) {
+        number = depth === 0 ? (line.number ?? 1) : 1;
+      } else {
+        number = previous + 1;
+      }
+      numbering[depth] = number;
+    }
+
+    const item: SermonMarkdownListItem = { text: line.text, number, children: [] };
+    list.items.push(item);
+    itemStack[depth] = item;
+    itemStack.length = depth + 1;
+    listStack.length = depth + 1;
+    numbering.length = depth + 1;
+  });
+
+  return roots;
+}
+
+function renderMarkdownListBlock(lists: SermonMarkdownList[]): string {
+  const renderList = (list: SermonMarkdownList): string => {
+    const tag = list.kind === "ordered" ? "ol" : "ul";
+    const listClass = list.kind === "ordered" ? "list-decimal" : "list-disc";
+    const start = list.kind === "ordered" && list.items[0]?.number
+      ? ` start="${list.items[0].number}"`
+      : "";
+    const items = list.items.map((item) => {
+      const children = item.children.map(renderList).join("");
+      return `<li class="pl-1"${list.kind === "ordered" && item.number ? ` value="${item.number}"` : ""}>${renderMarkdownInline(item.text)}${children}</li>`;
+    }).join("");
+    return `<${tag}${start} class="my-2 ${listClass} space-y-2 pl-7 text-slate-200">${items}</${tag}>`;
+  };
+
+  return lists.map(renderList).join("");
+}
+
 function renderMarkdown(md: string): string {
-  const normalized = md.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trimStart()).join("\n");
-  let html = normalized.split("\n").map((line) => {
-    const translation = TRANSLATION_ALIASES.find((alias) => alias.pattern.test(line))?.code
-      ?? line.match(/\bESV\b/i)?.[0].toLowerCase();
-    return escapeHtml(line).replace(SCRIPTURE_REF_REGEX, (reference) => {
-      const safeReference = escapeHtml(reference);
-      const translationAttribute = translation ? ` data-scripture-translation="${translation}"` : "";
-      return `<button type="button" data-scripture-reference="${safeReference}"${translationAttribute} class="inline-flex min-h-12 items-center rounded px-1 text-cyan-300 underline decoration-dotted underline-offset-4">${safeReference}</button>`;
-    });
-  }).join("\n");
-  html = html.replace(/^### (.*$)/gim, '<h3 class="text-xl font-bold text-slate-100 mt-6 mb-2">$1</h3>');
-  html = html.replace(/^## (.*$)/gim, '<h2 class="text-2xl font-bold text-cyan-300 border-b border-cyan-500/25 pb-2 mt-8 mb-3">$1</h2>');
-  html = html.replace(/^# (.*$)/gim, '<h1 class="text-3xl font-black text-cyan-300 mb-5">$1</h1>');
-  html = html.replace(/^&gt;\s?(.*$)/gim, '<blockquote class="border-l-4 border-cyan-400/80 bg-cyan-500/10 rounded-r-xl px-4 py-3 text-slate-300 italic my-4">$1</blockquote>');
-  html = html.replace(/^-\s+(.*$)/gim, '<li class="ml-5 list-disc text-slate-200">$1</li>');
-  html = html.replace(/^\d+\.\s+(.*$)/gim, '<li class="ml-5 list-decimal text-slate-200">$1</li>');
-  html = html.replace(/\*\*(.*?)\*\*/gim, '<strong class="text-slate-100">$1</strong>');
-  html = html.replace(/\*(.*?)\*/gim, "<em>$1</em>");
-  html = html.replace(/\n/g, "<br />");
-  return html;
+  const lines = md.replace(/\r\n?/g, "\n").split("\n");
+  const output: string[] = [];
+  const numbering: number[] = [];
+  let paragraph: string[] = [];
+  let previousWasList = false;
+
+  const flushParagraph = () => {
+    if (paragraph.length > 0) {
+      output.push(`<p class="my-3 leading-7 text-slate-200">${paragraph.map(renderMarkdownInline).join(" ")}</p>`);
+      paragraph = [];
+    }
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const rawLine = lines[index];
+    const line = rawLine.trim();
+    if (!line) {
+      flushParagraph();
+      previousWasList = false;
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    if (heading) {
+      flushParagraph();
+      numbering.length = 0;
+      previousWasList = false;
+      const level = Math.min(heading[1].length, 3);
+      const classes = ["", "text-3xl font-black text-cyan-300 mb-5", "text-2xl font-bold text-cyan-300 border-b border-cyan-500/25 pb-2 mt-8 mb-3", "text-xl font-bold text-slate-100 mt-6 mb-2"][level];
+      output.push(`<h${level} class="${classes}">${renderMarkdownInline(heading[2])}</h${level}>`);
+      continue;
+    }
+
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      flushParagraph();
+      previousWasList = false;
+      continue;
+    }
+
+    if (/^```/.test(line)) {
+      flushParagraph();
+      const codeLines: string[] = [];
+      while (index + 1 < lines.length && !/^```/.test(lines[index + 1].trim())) {
+        codeLines.push(lines[index + 1]);
+        index += 1;
+      }
+      if (index + 1 < lines.length) index += 1;
+      output.push(`<pre class="my-3 overflow-x-auto rounded-xl bg-slate-900 p-4 text-slate-200"><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+      previousWasList = false;
+      continue;
+    }
+
+    if (/^(?:>\s*)+/.test(line)) {
+      flushParagraph();
+      const quoteLines: string[] = [];
+      while (index < lines.length && /^(?:>\s*)+/.test(lines[index].trim())) {
+        quoteLines.push(lines[index].trim().replace(/^(?:>\s*)+/, ""));
+        index += 1;
+      }
+      index -= 1;
+      output.push(`<blockquote class="my-4 rounded-r-xl border-l-4 border-cyan-400/80 bg-cyan-500/10 px-4 py-3 text-slate-300 italic">${quoteLines.map(renderMarkdownInline).join("<br />")}</blockquote>`);
+      previousWasList = false;
+      continue;
+    }
+
+    const firstListLine = parseSermonMarkdownListLine(rawLine);
+    if (firstListLine) {
+      flushParagraph();
+      const listLines = [firstListLine];
+      let nextIndex = index + 1;
+      while (nextIndex < lines.length) {
+        const nextListLine = parseSermonMarkdownListLine(lines[nextIndex]);
+        if (nextListLine) {
+          listLines.push(nextListLine);
+          nextIndex += 1;
+          continue;
+        }
+        if (!lines[nextIndex].trim() && nextIndex + 1 < lines.length && parseSermonMarkdownListLine(lines[nextIndex + 1])) {
+          nextIndex += 1;
+          continue;
+        }
+        break;
+      }
+      output.push(renderMarkdownListBlock(parseMarkdownListBlock(listLines, numbering, previousWasList)));
+      index = nextIndex - 1;
+      previousWasList = true;
+      continue;
+    }
+
+    paragraph.push(line);
+    previousWasList = false;
+  }
+
+  flushParagraph();
+  return output.join("");
 }
 
 function stripMarkdown(md: string): string {
@@ -490,85 +708,166 @@ function slugifyFileName(input: string): string {
 }
 
 function buildDocxTextRuns(text: string, forcedItalics = false): TextRun[] {
+  const normalized = text
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
   const runs: TextRun[] = [];
-  const pattern = /(\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|(?<!\*)\*([^*\n]+?)\*(?!\*)|__(.+?)__|(?<!_)_([^_\n]+?)_(?!_)|`([^`\n]+?)`)/g;
+  const pattern = /(~~(.+?)~~|\*\*\*(.+?)\*\*\*|\*\*(.+?)\*\*|(?<!\*)\*([^*\n]+?)\*(?!\*)|__(.+?)__|(?<!_)_([^_\n]+?)_(?!_)|`([^`\n]+?)`)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = pattern.exec(text)) !== null) {
+  while ((match = pattern.exec(normalized)) !== null) {
     if (match.index > lastIndex) {
-      runs.push(new TextRun({ text: text.slice(lastIndex, match.index), italics: forcedItalics }));
+      runs.push(new TextRun({ text: normalized.slice(lastIndex, match.index), italics: forcedItalics }));
     }
 
     if (match[2]) {
-      runs.push(new TextRun({ text: match[2], bold: true, italics: true }));
+      runs.push(new TextRun({ text: match[2], strike: true, italics: forcedItalics }));
     } else if (match[3]) {
-      runs.push(new TextRun({ text: match[3], bold: true, italics: forcedItalics }));
+      runs.push(new TextRun({ text: match[3], bold: true, italics: true }));
     } else if (match[4]) {
-      runs.push(new TextRun({ text: match[4], italics: true }));
+      runs.push(new TextRun({ text: match[4], bold: true, italics: forcedItalics }));
     } else if (match[5]) {
-      runs.push(new TextRun({ text: match[5], bold: true, italics: forcedItalics }));
+      runs.push(new TextRun({ text: match[5], italics: true }));
     } else if (match[6]) {
-      runs.push(new TextRun({ text: match[6], italics: true }));
+      runs.push(new TextRun({ text: match[6], bold: true, italics: forcedItalics }));
     } else if (match[7]) {
-      runs.push(new TextRun({ text: match[7], italics: forcedItalics }));
+      runs.push(new TextRun({ text: match[7], italics: true }));
+    } else if (match[8]) {
+      runs.push(new TextRun({ text: match[8], italics: forcedItalics, font: "Courier New" }));
     }
 
     lastIndex = match.index + match[0].length;
   }
 
-  if (lastIndex < text.length) {
-    runs.push(new TextRun({ text: text.slice(lastIndex), italics: forcedItalics }));
+  if (lastIndex < normalized.length) {
+    runs.push(new TextRun({ text: normalized.slice(lastIndex), italics: forcedItalics }));
   }
 
-  return runs.length > 0 ? runs : [new TextRun({ text, italics: forcedItalics })];
+  return runs.length > 0 ? runs : [new TextRun({ text: normalized, italics: forcedItalics })];
+}
+
+function buildDocxListParagraphs(lists: SermonMarkdownList[], depth = 0): Paragraph[] {
+  return lists.flatMap((list) => list.items.flatMap((item) => {
+    const marker = list.kind === "ordered" ? `${item.number ?? 1}. ` : "• ";
+    return [
+      new Paragraph({
+        children: [new TextRun({ text: marker }), ...buildDocxTextRuns(item.text)],
+        indent: { left: 480 * (depth + 1), hanging: 240 },
+        spacing: { after: 100 },
+      }),
+      ...buildDocxListParagraphs(item.children, depth + 1),
+    ];
+  }));
 }
 
 function buildDocxParagraphs(markdown: string): Paragraph[] {
   const lines = markdown.split(/\r?\n/);
   const paragraphs: Paragraph[] = [];
+  const numbering: number[] = [];
+  let paragraphLines: string[] = [];
+  let previousWasList = false;
 
-  for (const rawLine of lines) {
+  const flushParagraph = () => {
+    if (paragraphLines.length === 0) return;
+    paragraphs.push(new Paragraph({
+      children: buildDocxTextRuns(paragraphLines.join(" ")),
+      spacing: { after: 160 },
+    }));
+    paragraphLines = [];
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const rawLine = lines[index];
     const line = rawLine.trim();
 
     if (!line) {
-      paragraphs.push(new Paragraph({ text: "" }));
+      flushParagraph();
+      previousWasList = false;
       continue;
     }
 
-    if (line.startsWith("### ")) {
-      paragraphs.push(new Paragraph({ children: buildDocxTextRuns(line.slice(4)), heading: HeadingLevel.HEADING_3 }));
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    if (heading) {
+      flushParagraph();
+      numbering.length = 0;
+      previousWasList = false;
+      const level = Math.min(heading[1].length, 3);
+      const headingLevel = level === 1 ? HeadingLevel.HEADING_1 : level === 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3;
+      paragraphs.push(new Paragraph({ children: buildDocxTextRuns(heading[2]), heading: headingLevel }));
       continue;
     }
 
-    if (line.startsWith("## ")) {
-      paragraphs.push(new Paragraph({ children: buildDocxTextRuns(line.slice(3)), heading: HeadingLevel.HEADING_2 }));
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      flushParagraph();
+      previousWasList = false;
       continue;
     }
 
-    if (line.startsWith("# ")) {
-      paragraphs.push(new Paragraph({ children: buildDocxTextRuns(line.slice(2)), heading: HeadingLevel.HEADING_1 }));
+    if (/^```/.test(line)) {
+      flushParagraph();
+      const codeLines: string[] = [];
+      while (index + 1 < lines.length && !/^```/.test(lines[index + 1].trim())) {
+        codeLines.push(lines[index + 1]);
+        index += 1;
+      }
+      if (index + 1 < lines.length) index += 1;
+      codeLines.forEach((codeLine) => {
+        paragraphs.push(new Paragraph({
+          children: [new TextRun({ text: codeLine, font: "Courier New" })],
+          indent: { left: 360 },
+          spacing: { after: 40 },
+        }));
+      });
+      previousWasList = false;
       continue;
     }
 
-    if (/^[-*]\s+/.test(line)) {
-      paragraphs.push(new Paragraph({
-        children: buildDocxTextRuns(line.replace(/^[-*]\s+/, "")),
-        bullet: { level: 0 },
-      }));
+    if (/^(?:>\s*)+/.test(line)) {
+      flushParagraph();
+      while (index < lines.length && /^(?:>\s*)+/.test(lines[index].trim())) {
+        const quote = lines[index].trim().replace(/^(?:>\s*)+/, "");
+        paragraphs.push(new Paragraph({
+          children: buildDocxTextRuns(quote, true),
+          indent: { left: 360 },
+          spacing: { after: 100 },
+        }));
+        index += 1;
+      }
+      index -= 1;
+      previousWasList = false;
       continue;
     }
 
-    if (line.startsWith("> ")) {
-      paragraphs.push(new Paragraph({
-        children: buildDocxTextRuns(line.slice(2), true),
-      }));
+    const firstListLine = parseSermonMarkdownListLine(rawLine);
+    if (firstListLine) {
+      flushParagraph();
+      const listLines = [firstListLine];
+      let nextIndex = index + 1;
+      while (nextIndex < lines.length) {
+        const nextListLine = parseSermonMarkdownListLine(lines[nextIndex]);
+        if (nextListLine) {
+          listLines.push(nextListLine);
+          nextIndex += 1;
+          continue;
+        }
+        if (!lines[nextIndex].trim() && nextIndex + 1 < lines.length && parseSermonMarkdownListLine(lines[nextIndex + 1])) {
+          nextIndex += 1;
+          continue;
+        }
+        break;
+      }
+      paragraphs.push(...buildDocxListParagraphs(parseMarkdownListBlock(listLines, numbering, previousWasList)));
+      index = nextIndex - 1;
+      previousWasList = true;
       continue;
     }
 
-    paragraphs.push(new Paragraph({ children: buildDocxTextRuns(line) }));
+    paragraphLines.push(line);
+    previousWasList = false;
   }
 
+  flushParagraph();
   return paragraphs;
 }
 
@@ -697,9 +996,19 @@ export function SermonAssistantPanel({
   const mergeScriptureCards = useCallback((incoming: ScriptureCard[]) => {
     if (incoming.length === 0) return;
     setScriptureCards((prev) => {
+      const incomingByRef = new Map(incoming.map((card) => [card.ref.toLowerCase(), card]));
+      let updatedExisting = false;
+      const updated = prev.map((card) => {
+        const fetched = incomingByRef.get(card.ref.toLowerCase());
+        if (card.text !== "Reference detected in your notes." || !fetched || fetched.text === card.text) {
+          return card;
+        }
+        updatedExisting = true;
+        return { ...card, ...fetched };
+      });
       const existingRefs = new Set(prev.map((card) => card.ref.toLowerCase()));
       const additions = incoming.filter((card) => !existingRefs.has(card.ref.toLowerCase()));
-      return additions.length === 0 ? prev : [...additions, ...prev];
+      return additions.length === 0 && !updatedExisting ? prev : [...additions, ...updated];
     });
   }, []);
 
@@ -935,6 +1244,13 @@ export function SermonAssistantPanel({
   const pushToast = useCallback((text: string, type: "info" | "success" | "error" = "info") => {
     setToast({ text, type });
   }, []);
+
+  const applyKjvFallback = useCallback((fallbackFrom?: string) => {
+    if (!fallbackFrom) return;
+    bibleTranslationRef.current = "kjv";
+    setBibleTranslation("kjv");
+    pushToast(`${fallbackFrom.toUpperCase()} is unavailable; using KJV instead.`, "info");
+  }, [pushToast]);
 
   const openEbookPipeline = useCallback(() => {
     onOpenEbookPipeline?.();
@@ -1425,10 +1741,12 @@ export function SermonAssistantPanel({
 
     setManualCastBusy(true);
     try {
+      const unsupportedTranslation = UNSUPPORTED_TRANSLATION_ALIASES.find((alias) => alias.pattern.test(rawRef));
       const parsed = splitReferenceAndTranslation(rawRef, bibleTranslationRef.current);
       let ref = parsed.reference;
       bibleTranslationRef.current = parsed.translation;
       setBibleTranslation(parsed.translation);
+      if (unsupportedTranslation) applyKjvFallback(unsupportedTranslation.label);
 
       const res = await fetch("/api/bible-verse", {
         method: "POST",
@@ -1439,7 +1757,7 @@ export function SermonAssistantPanel({
         pushToast("Could not fetch that scripture. Check the reference and try again.", "error");
         return;
       }
-      const data = await res.json() as { reference?: string; text?: string; error?: string };
+      const data = await res.json() as { reference?: string; text?: string; error?: string; fallbackFrom?: string };
       if (data.error || !data.text) {
         pushToast("Could not fetch that scripture. Check the reference and try again.", "error");
         return;
@@ -1448,6 +1766,7 @@ export function SermonAssistantPanel({
         pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
         return;
       }
+      applyKjvFallback(data.fallbackFrom);
       ref = data.reference ?? ref;
       const text = data.text.replace(/\n/g, " ").trim();
 
@@ -1469,7 +1788,7 @@ export function SermonAssistantPanel({
     } finally {
       setManualCastBusy(false);
     }
-  }, [manualRefInput, mergeScriptureCards, pushToast, pushToMonitor, resetReadingQueue]);
+  }, [applyKjvFallback, manualRefInput, mergeScriptureCards, pushToast, pushToMonitor, resetReadingQueue]);
 
   const fetchAndInjectScripture = useCallback(async (
     reference: string,
@@ -1493,7 +1812,7 @@ export function SermonAssistantPanel({
         }
         return;
       }
-      const data = await res.json() as { reference?: string; text?: string; error?: string };
+      const data = await res.json() as { reference?: string; text?: string; error?: string; fallbackFrom?: string };
       if (data.error || !data.text) {
         if (options?.notifyOnError) {
           pushToast(data.error ?? "Could not fetch that scripture. Check the reference and try again.", "error");
@@ -1504,6 +1823,7 @@ export function SermonAssistantPanel({
         if (options?.notifyOnError) pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
         return;
       }
+      applyKjvFallback(data.fallbackFrom);
 
       const ref = data.reference ?? cleanReference;
       const text = data.text.replace(/\n/g, " ").trim();
@@ -1523,7 +1843,7 @@ export function SermonAssistantPanel({
     } catch {
       if (options?.notifyOnError) pushToast("Could not fetch that scripture. Check the reference and try again.", "error");
     }
-  }, [autoPushDisplay, mergeScriptureCards, pushToast, pushToMonitor, stopRangePlayback]);
+  }, [applyKjvFallback, autoPushDisplay, mergeScriptureCards, pushToast, pushToMonitor, stopRangePlayback]);
 
   const fetchReadingRange = useCallback(async (
     reference: string,
@@ -1555,6 +1875,7 @@ export function SermonAssistantPanel({
         reference?: string;
         verses?: Array<{ ref: string; text: string }>;
         error?: string;
+        fallbackFrom?: string;
       };
       if (data.verses?.some((verse) => isScriptureProviderRestriction(verse.text))) {
         if (options?.notifyOnError) pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
@@ -1566,6 +1887,7 @@ export function SermonAssistantPanel({
         }
         return;
       }
+      applyKjvFallback(data.fallbackFrom);
 
       setReadingQueue(data.verses);
       setReadingQueueIndex(0);
@@ -1606,33 +1928,7 @@ export function SermonAssistantPanel({
     } catch {
       if (options?.notifyOnError) pushToast("Could not fetch that scripture. Check the reference and try again.", "error");
     }
-  }, [mergeScriptureCards, pushToast, pushToMonitor, stopRangePlayback]);
-
-  const handleOrganizedPreviewClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    if (!(event.target instanceof Element)) return;
-    const scriptureButton = event.target.closest<HTMLElement>("[data-scripture-reference]");
-    const reference = scriptureButton?.dataset.scriptureReference;
-    if (!reference) return;
-
-    const translationLabel = scriptureButton.dataset.scriptureTranslation;
-    const translation = TRANSLATION_ALIASES.find((alias) => alias.code === translationLabel)?.code;
-    if (translationLabel && !translation) {
-      pushToast(`${translationLabel.toUpperCase()} is not supported for live scripture casting.`, "error");
-      return;
-    }
-    if (translation) {
-      bibleTranslationRef.current = translation;
-      setBibleTranslation(translation);
-    }
-
-    const normalizedReference = reference.replace(/\s*([–—])\s*/g, "-");
-    const isRange = /\b\d{1,3}:\d{1,3}\s*-\s*\d{1,3}\b/.test(normalizedReference);
-    if (isRange) {
-      void fetchReadingRange(normalizedReference, { notifyOnError: true }, translation);
-    } else {
-      void fetchAndInjectScripture(normalizedReference, translation, { notifyOnError: true });
-    }
-  }, [fetchAndInjectScripture, fetchReadingRange, pushToast]);
+  }, [applyKjvFallback, mergeScriptureCards, pushToast, pushToMonitor, stopRangePlayback]);
 
   const castReferenceFromPulpit = useCallback(async (reference: string) => {
     const isRange = /\b\d{1,3}:\d{1,3}\s*[-–—]\s*\d{1,3}\b/.test(reference);
@@ -1649,12 +1945,13 @@ export function SermonAssistantPanel({
           body: JSON.stringify({ reference, translation: bibleTranslationRef.current }),
         });
         if (res.ok) {
-          const data = await res.json() as { reference?: string; text?: string; error?: string };
+          const data = await res.json() as { reference?: string; text?: string; error?: string; fallbackFrom?: string };
           if (data.text && isScriptureProviderRestriction(data.text)) {
             pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
             return;
           }
           if (!data.error && data.text) {
+            applyKjvFallback(data.fallbackFrom);
             const ref = data.reference ?? reference;
             const text = data.text.replace(/\n/g, " ").trim();
             mergeScriptureCards([{ id: `${ref}-${Date.now()}`, ref, text, source: "detected", confidence: 1 }]);
@@ -1695,7 +1992,7 @@ export function SermonAssistantPanel({
         void fetchAndInjectScripture(normalizedRef, undefined, { notifyOnError: true });
         return;
       }
-      const data = await res.json() as { verses?: Array<{ ref: string; text: string }> };
+      const data = await res.json() as { verses?: Array<{ ref: string; text: string }>; fallbackFrom?: string };
       const verses = (data.verses ?? []).filter((v) => v.ref && v.text);
       if (verses.some((verse) => isScriptureProviderRestriction(verse.text))) {
         pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
@@ -1709,6 +2006,7 @@ export function SermonAssistantPanel({
       pulpitRangeRefRef.current = normalizedRef;
       pulpitRangeVersesRef.current = verses;
       pulpitRangeIndexRef.current = 0;
+      applyKjvFallback(data.fallbackFrom);
 
       setReadingQueue(verses);
       setReadingQueueIndex(0);
@@ -1727,7 +2025,33 @@ export function SermonAssistantPanel({
     } catch {
       void fetchAndInjectScripture(normalizedRef, undefined, { notifyOnError: true });
     }
-  }, [fetchAndInjectScripture, mergeScriptureCards, pushToast, pushToMonitor, resetReadingQueue, stopRangePlayback]);
+  }, [applyKjvFallback, fetchAndInjectScripture, mergeScriptureCards, pushToast, pushToMonitor, resetReadingQueue, stopRangePlayback]);
+
+  const handleOrganizedPreviewClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof Element)) return;
+    const scriptureButton = event.target.closest<HTMLElement>("[data-scripture-reference]");
+    const reference = scriptureButton?.dataset.scriptureReference;
+    if (!reference) return;
+
+    const translationLabel = scriptureButton.dataset.scriptureTranslation;
+    const supportedTranslation = TRANSLATION_ALIASES.find((alias) => alias.code === translationLabel)?.code;
+    const translation = supportedTranslation ?? (translationLabel ? "kjv" : undefined);
+    if (translationLabel && !supportedTranslation) {
+      applyKjvFallback(translationLabel);
+    }
+    if (translation) {
+      bibleTranslationRef.current = translation;
+      setBibleTranslation(translation);
+    }
+
+    const normalizedReference = reference.replace(/\s*([–—])\s*/g, "-");
+    const isRange = /\b\d{1,3}:\d{1,3}\s*-\s*\d{1,3}\b/.test(normalizedReference);
+    if (isRange) {
+      void fetchReadingRange(normalizedReference, { notifyOnError: true }, translation);
+    } else {
+      void castReferenceFromPulpit(normalizedReference);
+    }
+  }, [applyKjvFallback, castReferenceFromPulpit, fetchReadingRange]);
 
   const detectReadingIntent = useCallback((chunk: string) => {
     if (!READING_INTENT_REGEX.test(chunk)) return;
@@ -2742,9 +3066,9 @@ export function SermonAssistantPanel({
   }, [audioDownloadUrl, audioFileName]);
 
   const downloadSermonNotesDocx = useCallback(async () => {
-    const sourceMarkdown = organizedMarkdown.trim() || rawTranscript.trim();
+    const sourceMarkdown = organizedMarkdown.trim();
     if (!sourceMarkdown) {
-      pushToast("No sermon notes available to download.", "error");
+      pushToast("Generate an outline before downloading the preview as Word.", "error");
       return;
     }
 
@@ -2755,16 +3079,6 @@ export function SermonAssistantPanel({
         title,
         sections: [{
           children: [
-            new Paragraph({
-              text: title,
-              heading: HeadingLevel.TITLE,
-              alignment: AlignmentType.CENTER,
-            }),
-            new Paragraph({
-              children: [new TextRun({ text: `Generated ${new Date().toLocaleString()}`, italics: true })],
-              alignment: AlignmentType.CENTER,
-            }),
-            new Paragraph({ text: "" }),
             ...buildDocxParagraphs(sourceMarkdown),
           ],
         }],
@@ -2783,7 +3097,7 @@ export function SermonAssistantPanel({
     } catch {
       pushToast("Could not generate Word download.", "error");
     }
-  }, [deriveProjectName, organizedMarkdown, pushToast, rawTranscript]);
+  }, [deriveProjectName, organizedMarkdown, pushToast]);
 
   const openPulpitMode = useCallback(() => {
     if (!organizedMarkdown.trim()) {
@@ -3388,14 +3702,15 @@ export function SermonAssistantPanel({
 
             {activeTab === "organized" && (
               <div className="flex min-h-0 flex-1 flex-col">
-                <div className="hidden flex-wrap items-center justify-end gap-2 border-b border-cyan-500/10 px-4 py-3 sm:flex">
-                  <div className="flex items-center gap-2">
-                    <label className="text-sm font-semibold text-slate-300">LLM Model:</label>
+                <div className="hidden flex-wrap items-center justify-end gap-2 border-b border-cyan-500/10 px-3 py-2 sm:flex">
+                  <div className="flex min-w-0 items-center">
+                    <label htmlFor="sermon-assistant-model" className="sr-only">LLM Model</label>
                     <select
+                      id="sermon-assistant-model"
                       value={selectedSermonAssistantModel}
                       onChange={(e) => setSelectedSermonAssistantModel(e.target.value as "deepseek" | "deepseek-chat")}
                       disabled={isGenerating}
-                      className="focus-ring rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-500/40 disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="focus-ring min-h-12 w-40 rounded-xl border border-slate-700/60 bg-slate-950/70 px-2 text-sm text-slate-100 outline-none focus:border-cyan-500/40 disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <option value="deepseek">DeepSeek R1 (default)</option>
                       <option value="deepseek-chat">DeepSeek Chat</option>
@@ -3405,38 +3720,48 @@ export function SermonAssistantPanel({
                     type="button"
                     onClick={() => setManualNotesCollapsed((collapsed) => !collapsed)}
                     aria-expanded={!manualNotesCollapsed}
-                    className="focus-ring min-h-12 rounded-xl border border-slate-600/80 px-4 text-sm font-bold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
+                    aria-label={manualNotesCollapsed ? "Show Manual Notes" : "Hide Manual Notes"}
+                    title={manualNotesCollapsed ? "Show Manual Notes" : "Hide Manual Notes"}
+                    className="focus-ring min-h-12 min-w-12 rounded-xl border border-slate-600/80 px-3 text-sm font-bold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
                   >
-                    {manualNotesCollapsed ? "Show Manual Notes" : "Hide Manual Notes"}
+                    {manualNotesCollapsed ? "Manual" : "Hide"}
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsEditingOrganized((value) => !value)}
-                    className="focus-ring min-h-12 rounded-xl border border-slate-600/80 px-4 text-sm font-bold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
+                    aria-label={isEditingOrganized ? "Preview Mode" : "Edit Notes"}
+                    title={isEditingOrganized ? "Preview Mode" : "Edit Notes"}
+                    className="focus-ring min-h-12 min-w-12 rounded-xl border border-slate-600/80 px-3 text-sm font-bold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
                   >
-                    {isEditingOrganized ? "Preview Mode" : "Edit Notes"}
+                    {isEditingOrganized ? "Preview" : "Edit"}
                   </button>
                   <button
                     type="button"
                     onClick={openPulpitMode}
-                    className="focus-ring min-h-12 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 text-sm font-bold text-amber-300 transition hover:bg-amber-500/20"
+                    aria-label="Pulpit Mode"
+                    title="Pulpit Mode"
+                    className="focus-ring min-h-12 min-w-12 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 text-sm font-bold text-amber-300 transition hover:bg-amber-500/20"
                   >
-                    Pulpit Mode
+                    Pulpit
                   </button>
                   <button
                     type="button"
                     onClick={() => void downloadSermonNotesDocx()}
-                    className="focus-ring min-h-12 rounded-xl border border-emerald-500/45 bg-emerald-500/10 px-4 text-sm font-bold text-emerald-300 transition hover:bg-emerald-500/20"
+                    aria-label="Download Word"
+                    title="Download Word"
+                    className="focus-ring min-h-12 min-w-12 rounded-xl border border-emerald-500/45 bg-emerald-500/10 px-3 text-sm font-bold text-emerald-300 transition hover:bg-emerald-500/20"
                   >
-                    Download Word
+                    Word
                   </button>
                   <button
                     type="button"
                     onClick={generateOutline}
                     disabled={isGenerating}
-                    className="focus-ring min-h-12 rounded-xl bg-cyan-400 px-5 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                    aria-label={isGenerating ? "Processing sermon" : "Generate Outline"}
+                    title={isGenerating ? "Processing sermon" : "Generate Outline"}
+                    className="focus-ring min-h-12 min-w-12 rounded-xl bg-cyan-400 px-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {isGenerating ? "Processing..." : "Generate Outline"}
+                    {isGenerating ? "Working..." : "Generate"}
                   </button>
                 </div>
 

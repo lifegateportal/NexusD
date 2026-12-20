@@ -48,7 +48,8 @@ function outlineSystemPrompt(): string {
     "If a hinted scripture is plausible but not certain, place it under Key Scriptures with a note saying it is a likely reference.",
     "Do not invent stories, sermon points, or references not grounded in the transcript.",
     "Use bullet points for subpoints, transitions, applications, and supporting notes.",
-    "Use blockquotes for scripture quotations.",
+    "Number top-level sermon points sequentially from 1 within each main section; use indented unordered bullets for subpoints so they do not advance the main-point numbering.",
+    "Use exactly one blockquote marker (>) for each scripture quotation line.",
     "Preserve the speaker's language where it is strong, but rewrite into a clean, readable structure.",
     "Output only final Markdown.",
   ].join("\n");
@@ -65,6 +66,8 @@ function commandSystemPrompt(): string {
     "Preserve existing headings and order unless the user explicitly asks to move/remove/restructure them.",
     "When unsure, prefer minimal diffs over broad rewrites.",
     "Keep the outline well organized and preachable.",
+    "Keep top-level point numbering sequential within each main section and use indented unordered bullets for subpoints.",
+    "Use exactly one blockquote marker (>) for each scripture quotation line.",
     "Retain or improve the Key Scriptures section using standalone scripture headings followed by complete source-provided passage text.",
     "When editing unrelated sections, preserve all existing scripture headings and full passage text exactly.",
     "Preserve unaffected sections.",

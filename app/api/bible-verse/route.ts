@@ -93,6 +93,51 @@ async function fetchFromBolls(
   return { reference: makeRef(parsed.start), text: verses.map((v) => v.text).join(" ") };
 }
 
+function isProviderRestrictionMessage(text: string): boolean {
+  return /\bprohibited me from using the .*? translation\b/i.test(text);
+}
+
+async function fetchKjvFallback(
+  reference: string,
+  returnVerses: boolean,
+  fallbackFrom: string,
+): Promise<NextResponse> {
+  const encoded = encodeURIComponent(reference.replace(/\s+/g, "+"));
+  const url = `https://bible-api.com/${encoded}?translation=kjv`;
+  const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(9000) });
+  if (!res.ok) {
+    return NextResponse.json({ error: "The requested translation is unavailable and KJV fallback failed." }, { status: 503 });
+  }
+
+  const data = await res.json() as BibleApiResponse;
+  if (data.error || !data.text) {
+    return NextResponse.json({ error: "The requested translation is unavailable and KJV fallback failed." }, { status: 503 });
+  }
+
+  if (returnVerses) {
+    if (!data.verses || data.verses.length === 0) {
+      return NextResponse.json({ error: "KJV fallback did not return verse-by-verse text." }, { status: 503 });
+    }
+    const verses = data.verses.map((verse) => ({
+      ref: `${verse.book_name} ${verse.chapter}:${verse.verse}`,
+      text: verse.text.replace(/\n+/g, " ").trim(),
+    }));
+    return NextResponse.json({
+      reference: data.reference ?? reference,
+      verses,
+      translation: "kjv",
+      fallbackFrom,
+    });
+  }
+
+  return NextResponse.json({
+    reference: data.reference ?? reference,
+    text: data.text.replace(/\n+/g, " ").trim(),
+    translation: "kjv",
+    fallbackFrom,
+  });
+}
+
 export async function POST(req: NextRequest) {
   let input: z.infer<typeof RequestSchema>;
   try {
@@ -103,27 +148,38 @@ export async function POST(req: NextRequest) {
 
   try {
     if ((BOLLS_TRANSLATIONS as readonly string[]).includes(input.translation)) {
-      const result = await fetchFromBolls(
-        input.reference,
-        input.translation as (typeof BOLLS_TRANSLATIONS)[number],
-        input.returnVerses,
-      );
+      let result: Awaited<ReturnType<typeof fetchFromBolls>> = null;
+      try {
+        result = await fetchFromBolls(
+          input.reference,
+          input.translation as (typeof BOLLS_TRANSLATIONS)[number],
+          input.returnVerses,
+        );
+      } catch {
+        return fetchKjvFallback(input.reference, input.returnVerses, input.translation);
+      }
       if (result && "providerUnavailable" in result && result.providerUnavailable) {
-        return NextResponse.json({ error: "The requested translation was not returned by the configured provider." }, { status: 503 });
+        return fetchKjvFallback(input.reference, input.returnVerses, input.translation);
       }
       if (result) return NextResponse.json(result);
-      return NextResponse.json({ error: "Not found" }, { status: 404 });
+      return fetchKjvFallback(input.reference, input.returnVerses, input.translation);
     }
 
     const encoded = encodeURIComponent(input.reference.replace(/\s+/g, "+"));
     const url = `https://bible-api.com/${encoded}?translation=${input.translation}`;
     const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(9000) });
-    if (!res.ok) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (!res.ok) {
+      if (input.translation !== "kjv") return fetchKjvFallback(input.reference, input.returnVerses, input.translation);
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
     const data = await res.json() as BibleApiResponse;
-    if (data.error || !data.text) return NextResponse.json({ error: data.error ?? "No text returned" }, { status: 404 });
+    if (data.error || !data.text) {
+      if (input.translation !== "kjv") return fetchKjvFallback(input.reference, input.returnVerses, input.translation);
+      return NextResponse.json({ error: data.error ?? "No text returned" }, { status: 404 });
+    }
     const text = data.text.replace(/\n+/g, " ").trim();
-    if (isBlockedScriptureProviderResponse(text)) {
-      return NextResponse.json({ error: "The requested translation was not returned by the configured provider." }, { status: 503 });
+    if (input.translation !== "kjv" && isProviderRestrictionMessage(text)) {
+      return fetchKjvFallback(input.reference, input.returnVerses, input.translation);
     }
 
     if (input.returnVerses && data.verses && data.verses.length > 0) {
@@ -131,8 +187,8 @@ export async function POST(req: NextRequest) {
         ref: `${v.book_name} ${v.chapter}:${v.verse}`,
         text: v.text.replace(/\n+/g, " ").trim(),
       }));
-      if (verses.some((verse) => isBlockedScriptureProviderResponse(verse.text))) {
-        return NextResponse.json({ error: "The requested translation was not returned by the configured provider." }, { status: 503 });
+      if (verses.some((verse) => isProviderRestrictionMessage(verse.text))) {
+        return fetchKjvFallback(input.reference, input.returnVerses, input.translation);
       }
       return NextResponse.json({ reference: data.reference ?? input.reference, verses });
     }
