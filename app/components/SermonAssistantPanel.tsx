@@ -151,7 +151,7 @@ const SCRIPTURE_DB = [
   { triggers: ["revelation 3 20", "behold i stand at the door and knock", "i stand at the door", "knock and i will open"], ref: "Revelation 3:20", text: "Behold, I stand at the door and knock. If anyone hears my voice and opens the door, I will come in to him and eat with him, and he with me." },
 ] as const;
 
-const SCRIPTURE_REF_REGEX = /\b(?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+)?\s+\d{1,3}:\d{1,3}(?:-\d{1,3})?\b/g;
+const SCRIPTURE_REF_REGEX = /\b(?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+){0,2}\s+\d{1,3}:\d{1,3}(?:\s*[-–—]\s*\d{1,3})?\b/g;
 
 const BIBLE_REF_REGEX = /\b(?:[1-3]\s+)?(?:[A-Z][a-z]+(?:\s+[A-Za-z]+){0,2})\s+\d{1,3}:\d{1,3}(?:-\d{1,3})?\b/g;
 
@@ -240,13 +240,13 @@ function verseOverlap(verseText: string, spokenText: string): number {
 }
 
 function nextSequentialRef(ref: string): string | null {
-  const m = ref.match(/^((?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(\d+):(\d+)$/);
+  const m = ref.match(/^((?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+){0,2})\s+(\d+):(\d+)$/);
   if (!m) return null;
   return `${m[1]} ${m[2]}:${parseInt(m[3]) + 1}`;
 }
 
 function prevSequentialRef(ref: string): string | null {
-  const m = ref.match(/^((?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(\d+):(\d+)$/);
+  const m = ref.match(/^((?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+){0,2})\s+(\d+):(\d+)$/);
   if (!m) return null;
   const prevVerse = parseInt(m[3]) - 1;
   if (prevVerse < 1) return null;
@@ -280,12 +280,22 @@ function escapeHtml(value: string): string {
 }
 
 function renderMarkdown(md: string): string {
-  const escaped = escapeHtml(md);
-  let html = escaped.replace(/^### (.*$)/gim, '<h3 class="text-xl font-bold text-slate-100 mt-6 mb-2">$1</h3>');
+  const normalized = md.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trimStart()).join("\n");
+  let html = normalized.split("\n").map((line) => {
+    const translation = TRANSLATION_ALIASES.find((alias) => alias.pattern.test(line))?.code
+      ?? line.match(/\bESV\b/i)?.[0].toLowerCase();
+    return escapeHtml(line).replace(SCRIPTURE_REF_REGEX, (reference) => {
+      const safeReference = escapeHtml(reference);
+      const translationAttribute = translation ? ` data-scripture-translation="${translation}"` : "";
+      return `<button type="button" data-scripture-reference="${safeReference}"${translationAttribute} class="inline-flex min-h-12 items-center rounded px-1 text-cyan-300 underline decoration-dotted underline-offset-4">${safeReference}</button>`;
+    });
+  }).join("\n");
+  html = html.replace(/^### (.*$)/gim, '<h3 class="text-xl font-bold text-slate-100 mt-6 mb-2">$1</h3>');
   html = html.replace(/^## (.*$)/gim, '<h2 class="text-2xl font-bold text-cyan-300 border-b border-cyan-500/25 pb-2 mt-8 mb-3">$1</h2>');
   html = html.replace(/^# (.*$)/gim, '<h1 class="text-3xl font-black text-cyan-300 mb-5">$1</h1>');
-  html = html.replace(/^\> (.*$)/gim, '<blockquote class="border-l-4 border-cyan-400/80 bg-cyan-500/10 rounded-r-xl px-4 py-3 text-slate-300 italic my-4">$1</blockquote>');
-  html = html.replace(/^\-\s+(.*$)/gim, '<li class="ml-5 list-disc text-slate-200">$1</li>');
+  html = html.replace(/^&gt;\s?(.*$)/gim, '<blockquote class="border-l-4 border-cyan-400/80 bg-cyan-500/10 rounded-r-xl px-4 py-3 text-slate-300 italic my-4">$1</blockquote>');
+  html = html.replace(/^-\s+(.*$)/gim, '<li class="ml-5 list-disc text-slate-200">$1</li>');
+  html = html.replace(/^\d+\.\s+(.*$)/gim, '<li class="ml-5 list-decimal text-slate-200">$1</li>');
   html = html.replace(/\*\*(.*?)\*\*/gim, '<strong class="text-slate-100">$1</strong>');
   html = html.replace(/\*(.*?)\*/gim, "<em>$1</em>");
   html = html.replace(/\n/g, "<br />");
@@ -312,6 +322,12 @@ function isMeaningfulSermonMarkdown(markdown: string): boolean {
 
   const lettersAndDigits = normalized.match(/[\p{L}\p{N}]/gu) ?? [];
   return lettersAndDigits.length >= 24;
+}
+
+const SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE = "The selected translation is unavailable from the live scripture provider.";
+
+function isScriptureProviderRestriction(text: string): boolean {
+  return /\bprohibited me from using the .*? translation\b/i.test(text);
 }
 
 function normalizeForTriggers(text: string): string {
@@ -593,6 +609,7 @@ export function SermonAssistantPanel({
   const [mobileTelemetryOpen, setMobileTelemetryOpen] = useState(false);
   const [desktopTelemetryOpen, setDesktopTelemetryOpen] = useState(false);
   const [mobileOrganizedView, setMobileOrganizedView] = useState<"outline" | "manual">("outline");
+  const [manualNotesCollapsed, setManualNotesCollapsed] = useState(true);
   const [speechLanguage, setSpeechLanguage] = useState<SpeechLanguage>("auto");
   const [selectedSermonAssistantModel, setSelectedSermonAssistantModel] = useState<"deepseek" | "deepseek-chat">("deepseek");
   const [autoPushDisplay, setAutoPushDisplay] = useState(false);
@@ -1379,6 +1396,17 @@ export function SermonAssistantPanel({
     }
   }, []);
 
+  const resetReadingQueue = useCallback(() => {
+    stopRangePlayback();
+    setReadingQueue([]);
+    setReadingQueueIndex(0);
+    readingQueueRef.current = [];
+    readingQueueIndexRef.current = 0;
+    pulpitRangeRefRef.current = "";
+    pulpitRangeVersesRef.current = [];
+    pulpitRangeIndexRef.current = 0;
+  }, [stopRangePlayback]);
+
   const updateMonitorDisplayPrefs = useCallback((patch: Partial<MonitorDisplayPrefs>) => {
     setMonitorDisplayPrefs((prev) => ({ ...prev, ...patch }));
     void fetch("/api/monitor/push", {
@@ -1416,6 +1444,10 @@ export function SermonAssistantPanel({
         pushToast("Could not fetch that scripture. Check the reference and try again.", "error");
         return;
       }
+      if (isScriptureProviderRestriction(data.text)) {
+        pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
+        return;
+      }
       ref = data.reference ?? ref;
       const text = data.text.replace(/\n/g, " ").trim();
 
@@ -1427,6 +1459,7 @@ export function SermonAssistantPanel({
         confidence: 1,
         reason: "Manually added",
       }]);
+      resetReadingQueue();
       pushToMonitor(ref, text);
       setManualRefInput(ref);
       if (options?.closeMobile) setMobileRefsOpen(false);
@@ -1436,9 +1469,13 @@ export function SermonAssistantPanel({
     } finally {
       setManualCastBusy(false);
     }
-  }, [manualRefInput, mergeScriptureCards, pushToast, pushToMonitor]);
+  }, [manualRefInput, mergeScriptureCards, pushToast, pushToMonitor, resetReadingQueue]);
 
-  const fetchAndInjectScripture = useCallback(async (reference: string, translationOverride?: BibleTranslationCode) => {
+  const fetchAndInjectScripture = useCallback(async (
+    reference: string,
+    translationOverride?: BibleTranslationCode,
+    options?: { notifyOnError?: boolean },
+  ) => {
     stopRangePlayback();
     try {
       const parsed = splitReferenceAndTranslation(reference, translationOverride ?? bibleTranslationRef.current);
@@ -1449,9 +1486,24 @@ export function SermonAssistantPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reference: cleanReference, translation }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({})) as { error?: string };
+        if (options?.notifyOnError) {
+          pushToast(errorData.error ?? "Could not fetch that scripture. Check the reference and try again.", "error");
+        }
+        return;
+      }
       const data = await res.json() as { reference?: string; text?: string; error?: string };
-      if (data.error || !data.text) return;
+      if (data.error || !data.text) {
+        if (options?.notifyOnError) {
+          pushToast(data.error ?? "Could not fetch that scripture. Check the reference and try again.", "error");
+        }
+        return;
+      }
+      if (isScriptureProviderRestriction(data.text)) {
+        if (options?.notifyOnError) pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
+        return;
+      }
 
       const ref = data.reference ?? cleanReference;
       const text = data.text.replace(/\n/g, " ").trim();
@@ -1469,13 +1521,13 @@ export function SermonAssistantPanel({
         pushToMonitor(ref, text);
       }
     } catch {
-      // bible-api fetch should fail silently
+      if (options?.notifyOnError) pushToast("Could not fetch that scripture. Check the reference and try again.", "error");
     }
-  }, [autoPushDisplay, mergeScriptureCards, pushToMonitor, stopRangePlayback]);
+  }, [autoPushDisplay, mergeScriptureCards, pushToast, pushToMonitor, stopRangePlayback]);
 
   const fetchReadingRange = useCallback(async (
     reference: string,
-    options?: { autoPlay?: boolean; intervalMs?: number },
+    options?: { autoPlay?: boolean; intervalMs?: number; notifyOnError?: boolean },
     translationOverride?: BibleTranslationCode,
   ) => {
     stopRangePlayback();
@@ -1492,12 +1544,28 @@ export function SermonAssistantPanel({
           returnVerses: true,
         }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({})) as { error?: string };
+        if (options?.notifyOnError) {
+          pushToast(errorData.error ?? "Could not fetch that scripture. Check the reference and try again.", "error");
+        }
+        return;
+      }
       const data = await res.json() as {
         reference?: string;
         verses?: Array<{ ref: string; text: string }>;
+        error?: string;
       };
-      if (!data.verses || data.verses.length === 0) return;
+      if (data.verses?.some((verse) => isScriptureProviderRestriction(verse.text))) {
+        if (options?.notifyOnError) pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
+        return;
+      }
+      if (!data.verses || data.verses.length === 0) {
+        if (options?.notifyOnError) {
+          pushToast(data.error ?? "Could not fetch that scripture. Check the reference and try again.", "error");
+        }
+        return;
+      }
 
       setReadingQueue(data.verses);
       setReadingQueueIndex(0);
@@ -1536,9 +1604,35 @@ export function SermonAssistantPanel({
       }));
       mergeScriptureCards(cards);
     } catch {
-      // fail silently
+      if (options?.notifyOnError) pushToast("Could not fetch that scripture. Check the reference and try again.", "error");
     }
-  }, [mergeScriptureCards, pushToMonitor, stopRangePlayback]);
+  }, [mergeScriptureCards, pushToast, pushToMonitor, stopRangePlayback]);
+
+  const handleOrganizedPreviewClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!(event.target instanceof Element)) return;
+    const scriptureButton = event.target.closest<HTMLElement>("[data-scripture-reference]");
+    const reference = scriptureButton?.dataset.scriptureReference;
+    if (!reference) return;
+
+    const translationLabel = scriptureButton.dataset.scriptureTranslation;
+    const translation = TRANSLATION_ALIASES.find((alias) => alias.code === translationLabel)?.code;
+    if (translationLabel && !translation) {
+      pushToast(`${translationLabel.toUpperCase()} is not supported for live scripture casting.`, "error");
+      return;
+    }
+    if (translation) {
+      bibleTranslationRef.current = translation;
+      setBibleTranslation(translation);
+    }
+
+    const normalizedReference = reference.replace(/\s*([–—])\s*/g, "-");
+    const isRange = /\b\d{1,3}:\d{1,3}\s*-\s*\d{1,3}\b/.test(normalizedReference);
+    if (isRange) {
+      void fetchReadingRange(normalizedReference, { notifyOnError: true }, translation);
+    } else {
+      void fetchAndInjectScripture(normalizedReference, translation, { notifyOnError: true });
+    }
+  }, [fetchAndInjectScripture, fetchReadingRange, pushToast]);
 
   const castReferenceFromPulpit = useCallback(async (reference: string) => {
     const isRange = /\b\d{1,3}:\d{1,3}\s*[-–—]\s*\d{1,3}\b/.test(reference);
@@ -1546,6 +1640,7 @@ export function SermonAssistantPanel({
       pulpitRangeRefRef.current = "";
       pulpitRangeVersesRef.current = [];
       pulpitRangeIndexRef.current = 0;
+      resetReadingQueue();
       // Always push to monitor on explicit pulpit cast — do not gate on autoPushDisplay/liveMode
       try {
         const res = await fetch("/api/bible-verse", {
@@ -1555,6 +1650,10 @@ export function SermonAssistantPanel({
         });
         if (res.ok) {
           const data = await res.json() as { reference?: string; text?: string; error?: string };
+          if (data.text && isScriptureProviderRestriction(data.text)) {
+            pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
+            return;
+          }
           if (!data.error && data.text) {
             const ref = data.reference ?? reference;
             const text = data.text.replace(/\n/g, " ").trim();
@@ -1593,13 +1692,17 @@ export function SermonAssistantPanel({
         }),
       });
       if (!res.ok) {
-        void fetchAndInjectScripture(normalizedRef);
+        void fetchAndInjectScripture(normalizedRef, undefined, { notifyOnError: true });
         return;
       }
       const data = await res.json() as { verses?: Array<{ ref: string; text: string }> };
       const verses = (data.verses ?? []).filter((v) => v.ref && v.text);
+      if (verses.some((verse) => isScriptureProviderRestriction(verse.text))) {
+        pushToast(SCRIPTURE_PROVIDER_UNAVAILABLE_MESSAGE, "error");
+        return;
+      }
       if (verses.length === 0) {
-        void fetchAndInjectScripture(normalizedRef);
+        void fetchAndInjectScripture(normalizedRef, undefined, { notifyOnError: true });
         return;
       }
 
@@ -1622,9 +1725,9 @@ export function SermonAssistantPanel({
       mergeScriptureCards(cards);
       pushToMonitor(verses[0].ref, verses[0].text);
     } catch {
-      void fetchAndInjectScripture(normalizedRef);
+      void fetchAndInjectScripture(normalizedRef, undefined, { notifyOnError: true });
     }
-  }, [fetchAndInjectScripture, mergeScriptureCards, pushToMonitor, stopRangePlayback]);
+  }, [fetchAndInjectScripture, mergeScriptureCards, pushToast, pushToMonitor, resetReadingQueue, stopRangePlayback]);
 
   const detectReadingIntent = useCallback((chunk: string) => {
     if (!READING_INTENT_REGEX.test(chunk)) return;
@@ -1685,18 +1788,18 @@ export function SermonAssistantPanel({
       advanceReadingQueue();
     } else {
       const next = nextSequentialRef(lastMonitorRefRef.current);
-      if (next) void fetchAndInjectScripture(next);
+      if (next) void castReferenceFromPulpit(next);
     }
-  }, [advanceReadingQueue, fetchAndInjectScripture]);
+  }, [advanceReadingQueue, castReferenceFromPulpit]);
 
   const handlePreviousVerse = useCallback(() => {
     if (readingQueueRef.current.length > 0 && readingQueueIndexRef.current > 0) {
       advanceReadingQueue(readingQueueIndexRef.current - 1);
     } else {
       const prev = prevSequentialRef(lastMonitorRefRef.current);
-      if (prev) void fetchAndInjectScripture(prev);
+      if (prev) void castReferenceFromPulpit(prev);
     }
-  }, [advanceReadingQueue, fetchAndInjectScripture]);
+  }, [advanceReadingQueue, castReferenceFromPulpit]);
 
   const detectScripture = useCallback((chunk: string) => {
     const normalized = normalizeForTriggers(chunk);
@@ -3300,6 +3403,14 @@ export function SermonAssistantPanel({
                   </div>
                   <button
                     type="button"
+                    onClick={() => setManualNotesCollapsed((collapsed) => !collapsed)}
+                    aria-expanded={!manualNotesCollapsed}
+                    className="focus-ring min-h-12 rounded-xl border border-slate-600/80 px-4 text-sm font-bold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
+                  >
+                    {manualNotesCollapsed ? "Show Manual Notes" : "Hide Manual Notes"}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setIsEditingOrganized((value) => !value)}
                     className="focus-ring min-h-12 rounded-xl border border-slate-600/80 px-4 text-sm font-bold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
                   >
@@ -3335,28 +3446,31 @@ export function SermonAssistantPanel({
                       type="button"
                       onClick={generateOutline}
                       disabled={isGenerating}
-                      className="focus-ring min-h-10 min-w-0 rounded-xl bg-cyan-400 px-2 text-[11px] font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="focus-ring min-h-12 min-w-0 rounded-xl bg-cyan-400 px-2 text-[11px] font-bold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {isGenerating ? "Processing" : organizedMarkdown.trim() ? "Refresh" : "Generate"}
                     </button>
                     <button
                       type="button"
                       onClick={() => setMobileOrganizedView("outline")}
-                      className={`focus-ring min-h-10 min-w-0 rounded-xl border px-2 text-[11px] font-semibold ${mobileOrganizedView === "outline" ? "border-cyan-400 bg-cyan-500/15 text-cyan-200" : "border-slate-700 text-slate-300"}`}
+                      className={`focus-ring min-h-12 min-w-0 rounded-xl border px-2 text-[11px] font-semibold ${mobileOrganizedView === "outline" ? "border-cyan-400 bg-cyan-500/15 text-cyan-200" : "border-slate-700 text-slate-300"}`}
                     >
                       Outline
                     </button>
                     <button
                       type="button"
-                      onClick={() => setMobileOrganizedView("manual")}
-                      className={`focus-ring min-h-10 min-w-0 rounded-xl border px-2 text-[11px] font-semibold ${mobileOrganizedView === "manual" ? "border-cyan-400 bg-cyan-500/15 text-cyan-200" : "border-slate-700 text-slate-300"}`}
+                      onClick={() => {
+                        setMobileOrganizedView("manual");
+                        setManualNotesCollapsed(false);
+                      }}
+                      className={`focus-ring min-h-12 min-w-0 rounded-xl border px-2 text-[11px] font-semibold ${mobileOrganizedView === "manual" ? "border-cyan-400 bg-cyan-500/15 text-cyan-200" : "border-slate-700 text-slate-300"}`}
                     >
                       Manual
                     </button>
                   </div>
                 </div>
 
-                <div className="grid min-h-0 flex-1 gap-2 p-2 sm:gap-3 sm:p-3 lg:grid-cols-[minmax(0,1.9fr)_minmax(260px,0.7fr)] xl:grid-cols-[minmax(0,2.15fr)_minmax(280px,0.65fr)]">
+                <div className={`grid min-h-0 flex-1 gap-2 p-2 sm:gap-3 sm:p-3 ${manualNotesCollapsed ? "lg:grid-cols-1" : "lg:grid-cols-[minmax(0,1.9fr)_minmax(260px,0.7fr)] xl:grid-cols-[minmax(0,2.15fr)_minmax(280px,0.65fr)]"}`}>
                   <div className={`min-h-0 overflow-hidden rounded-xl border border-cyan-500/15 bg-slate-950/70 sm:min-h-[35dvh] ${mobileOrganizedView === "manual" ? "hidden sm:block" : ""}`}>
                     {isEditingOrganized ? (
                       <textarea
@@ -3366,7 +3480,7 @@ export function SermonAssistantPanel({
                         className="focus-ring h-full min-h-0 w-full resize-none border-0 bg-transparent p-4 text-base leading-relaxed text-slate-100 placeholder:text-slate-500 sm:min-h-[35dvh] sm:p-5"
                       />
                     ) : (
-                      <div className="prose prose-invert h-full max-w-none overflow-y-auto p-4 sm:p-5">
+                      <div onClick={handleOrganizedPreviewClick} className="prose prose-invert h-full max-w-none overflow-y-auto p-4 sm:p-5">
                         {organizedMarkdown ? (
                           <div dangerouslySetInnerHTML={{ __html: renderMarkdown(organizedMarkdown) }} />
                         ) : (
@@ -3377,7 +3491,7 @@ export function SermonAssistantPanel({
                       </div>
                     )}
                   </div>
-                  <div className={`min-h-0 overflow-hidden rounded-xl border border-cyan-500/15 bg-slate-950/70 sm:min-h-[35dvh] ${mobileOrganizedView === "outline" ? "hidden sm:block" : ""}`}>
+                  {!manualNotesCollapsed && <div className={`min-h-0 overflow-hidden rounded-xl border border-cyan-500/15 bg-slate-950/70 sm:min-h-[35dvh] ${mobileOrganizedView === "outline" ? "hidden sm:block" : ""}`}>
                     <div className="border-b border-cyan-500/10 px-4 py-3">
                       <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Manual Notes</p>
                     </div>
@@ -3387,7 +3501,7 @@ export function SermonAssistantPanel({
                       placeholder="Add transitions, illustrations, altar call notes, delivery cues, or anything you want to manually keep alongside the organized sermon."
                       className="focus-ring h-[calc(100%-49px)] min-h-0 w-full resize-none border-0 bg-transparent p-4 text-base leading-relaxed text-slate-100 placeholder:text-slate-500 sm:min-h-[calc(35dvh-49px)]"
                     />
-                  </div>
+                  </div>}
                 </div>
 
                 <div className="shrink-0 border-t border-cyan-500/10 bg-slate-950/85 px-2 pt-2 pb-[max(env(safe-area-inset-bottom),1rem)] sm:hidden">
@@ -3395,21 +3509,21 @@ export function SermonAssistantPanel({
                     <button
                     type="button"
                     onClick={() => setIsEditingOrganized((value) => !value)}
-                    className="focus-ring min-h-10 min-w-0 rounded-xl border border-slate-600/80 px-2 text-xs font-bold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
+                    className="focus-ring min-h-12 min-w-0 rounded-xl border border-slate-600/80 px-2 text-xs font-bold text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-300"
                   >
                     {isEditingOrganized ? "Preview" : "Edit"}
                   </button>
                   <button
                     type="button"
                     onClick={openPulpitMode}
-                    className="focus-ring min-h-10 min-w-0 rounded-xl border border-amber-400/40 bg-amber-500/10 px-2 text-xs font-bold text-amber-300 transition hover:bg-amber-500/20"
+                    className="focus-ring min-h-12 min-w-0 rounded-xl border border-amber-400/40 bg-amber-500/10 px-2 text-xs font-bold text-amber-300 transition hover:bg-amber-500/20"
                   >
                     Pulpit
                   </button>
                   <button
                     type="button"
                     onClick={() => void downloadSermonNotesDocx()}
-                    className="focus-ring min-h-10 min-w-0 rounded-xl border border-emerald-500/45 bg-emerald-500/10 px-2 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/20"
+                    className="focus-ring min-h-12 min-w-0 rounded-xl border border-emerald-500/45 bg-emerald-500/10 px-2 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/20"
                   >
                     Word
                   </button>
@@ -3417,7 +3531,7 @@ export function SermonAssistantPanel({
                     type="button"
                     onClick={generateOutline}
                     disabled={isGenerating}
-                    className="focus-ring min-h-10 min-w-0 rounded-xl border border-cyan-500/50 bg-cyan-500/15 px-2 text-xs font-bold text-cyan-300 transition hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="focus-ring min-h-12 min-w-0 rounded-xl border border-cyan-500/50 bg-cyan-500/15 px-2 text-xs font-bold text-cyan-300 transition hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isGenerating ? "Processing" : "Again"}
                   </button>
@@ -3648,41 +3762,11 @@ export function SermonAssistantPanel({
 
               {monitorDisplayControls(false)}
 
-              {/* Row 3 (conditional): reading queue nav */}
-              {readingQueue.length > 0 && (
-                <div className="mt-2 flex items-center gap-1 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1">
-                  <button
-                    type="button"
-                    onClick={() => advanceReadingQueue(readingQueueIndex - 1)}
-                    disabled={readingQueueIndex === 0}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-slate-700 disabled:opacity-30"
-                    title="Previous verse"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-3.5 w-3.5"><polyline points="15 18 9 12 15 6"/></svg>
-                  </button>
-                  <span className="flex-1 text-center text-[11px] font-semibold text-cyan-300">
-                    {readingQueue[readingQueueIndex]?.ref ?? "—"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => advanceReadingQueue()}
-                    disabled={readingQueueIndex >= readingQueue.length - 1}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-slate-700 disabled:opacity-30"
-                    title="Next verse"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-3.5 w-3.5"><polyline points="9 18 15 12 9 6"/></svg>
-                  </button>
-                </div>
-              )}
-
               <div className="mt-1.5 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={handlePreviousVerse}
-                  disabled={
-                    (readingQueue.length > 0 && readingQueueIndex === 0) ||
-                    (readingQueue.length === 0 && !prevSequentialRef(lastDisplayRef))
-                  }
+                  disabled={!(readingQueue.length > 0 && readingQueueIndex > 0) && !prevSequentialRef(lastDisplayRef)}
                   className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2 text-[10px] font-bold uppercase tracking-wider text-cyan-300 transition hover:bg-cyan-500/20 active:scale-95 disabled:pointer-events-none disabled:opacity-25"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-3.5 w-3.5"><polyline points="15 18 9 12 15 6"/></svg>
@@ -3695,7 +3779,7 @@ export function SermonAssistantPanel({
                 <button
                   type="button"
                   onClick={handleNextVerse}
-                  disabled={!lastDisplayRef && readingQueue.length === 0}
+                  disabled={!(readingQueue.length > 0 && readingQueueIndex < readingQueue.length - 1) && !nextSequentialRef(lastDisplayRef)}
                   className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-2 text-[10px] font-bold uppercase tracking-wider text-cyan-300 transition hover:bg-cyan-500/25 active:scale-95 disabled:pointer-events-none disabled:opacity-25"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-3.5 w-3.5"><polyline points="9 18 15 12 9 6"/></svg>
@@ -3929,27 +4013,11 @@ export function SermonAssistantPanel({
 
             {monitorDisplayControls(true)}
 
-            {/* Reading queue nav */}
-            {readingQueue.length > 0 && (
-              <div className="mt-2 flex items-center gap-1 rounded-lg border border-cyan-500/20 bg-cyan-500/5 px-2 py-1">
-                <button type="button" onClick={() => advanceReadingQueue(readingQueueIndex - 1)} disabled={readingQueueIndex === 0} className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-700 disabled:opacity-30">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-4 w-4"><polyline points="15 18 9 12 15 6"/></svg>
-                </button>
-                <span className="flex-1 text-center text-xs font-semibold text-cyan-300">{readingQueue[readingQueueIndex]?.ref ?? "—"}</span>
-                <button type="button" onClick={() => advanceReadingQueue()} disabled={readingQueueIndex >= readingQueue.length - 1} className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-700 disabled:opacity-30">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-4 w-4"><polyline points="9 18 15 12 9 6"/></svg>
-                </button>
-              </div>
-            )}
-
             <div className="mt-2 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={handlePreviousVerse}
-                disabled={
-                  (readingQueue.length > 0 && readingQueueIndex === 0) ||
-                  (readingQueue.length === 0 && !prevSequentialRef(lastDisplayRef))
-                }
+                disabled={!(readingQueue.length > 0 && readingQueueIndex > 0) && !prevSequentialRef(lastDisplayRef)}
                 className="flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 py-2.5 text-xs font-bold uppercase tracking-wider text-cyan-300 active:bg-cyan-500/20 disabled:pointer-events-none disabled:opacity-25"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-4 w-4"><polyline points="15 18 9 12 15 6"/></svg>
@@ -3962,7 +4030,7 @@ export function SermonAssistantPanel({
               <button
                 type="button"
                 onClick={handleNextVerse}
-                disabled={!lastDisplayRef && readingQueue.length === 0}
+                disabled={!(readingQueue.length > 0 && readingQueueIndex < readingQueue.length - 1) && !nextSequentialRef(lastDisplayRef)}
                 className="flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-cyan-500/50 bg-cyan-500/15 py-2.5 text-xs font-bold uppercase tracking-wider text-cyan-300 active:bg-cyan-500/25 disabled:pointer-events-none disabled:opacity-25"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="h-4 w-4"><polyline points="9 18 15 12 9 6"/></svg>

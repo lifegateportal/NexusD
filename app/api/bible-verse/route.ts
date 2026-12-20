@@ -59,7 +59,8 @@ type VerseLookupResult = {
 type ProviderUnavailableResult = { providerUnavailable: true };
 
 function parseRef(reference: string) {
-  const m = reference.trim().match(/^((?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(\d+):(\d+)(?:-(\d+))?$/);
+  const normalizedReference = reference.trim().replace(/[–—]/g, "-");
+  const m = normalizedReference.match(/^((?:[1-3]\s+)?[A-Za-z]+(?:\s+[A-Za-z]+){0,2})\s+(\d+):(\d+)(?:-(\d+))?$/);
   if (!m) return null;
   const start = parseInt(m[3]);
   return { book: m[1].trim(), chapter: parseInt(m[2]), start, end: m[4] ? parseInt(m[4]) : start };
