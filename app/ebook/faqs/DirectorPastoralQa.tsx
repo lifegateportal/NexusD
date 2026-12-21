@@ -10,7 +10,11 @@ import {
   SermonPastoralDashboardSchema,
   SermonPastoralRecordSchema,
   PastoralProcessingSettingsSchema,
+  PastoralLibraryResearchRecordSchema,
+  PastoralLibraryResearchSummarySchema,
   type PastoralProcessingSettings,
+  type PastoralLibraryResearchRecord,
+  type PastoralLibraryResearchSummary,
   type SermonPastoralQuestion,
 } from "@/lib/schemas/pastoral-qa";
 
@@ -18,6 +22,7 @@ type Dashboard = z.infer<typeof SermonPastoralDashboardSchema>;
 type RecordState = z.infer<typeof SermonPastoralRecordSchema>;
 type TopicProposal = z.infer<typeof PastoralTopicProposalSchema>;
 type AgentChatMessage = z.infer<typeof PastoralAgentChatMessageSchema>;
+type PastoralResearchSource = PastoralLibraryResearchRecord["sources"][number];
 type SettingsDraft = {
   questionsPerVideo: string;
   answerMaxWords: string;
@@ -70,6 +75,14 @@ export default function DirectorPastoralQa() {
   const [agentMessages, setAgentMessages] = useState<AgentChatMessage[]>([]);
   const [agentInput, setAgentInput] = useState("");
   const [agentBusy, setAgentBusy] = useState(false);
+  const [researchQuestion, setResearchQuestion] = useState("");
+  const [researchItems, setResearchItems] = useState<PastoralLibraryResearchSummary[]>([]);
+  const [researchListAvailable, setResearchListAvailable] = useState(false);
+  const [selectedResearch, setSelectedResearch] = useState<PastoralLibraryResearchRecord | null>(null);
+  const [researchBusy, setResearchBusy] = useState(false);
+  const [researchLoading, setResearchLoading] = useState(true);
+  const [researchError, setResearchError] = useState("");
+  const [researchNotice, setResearchNotice] = useState("");
   const [search, setSearch] = useState("");
   const [sermonFilter, setSermonFilter] = useState<"all" | "unprocessed" | "processed">("all");
   const [includeBooks, setIncludeBooks] = useState(false);
@@ -108,6 +121,33 @@ export default function DirectorPastoralQa() {
       .catch((loadError: unknown) => setError(loadError instanceof Error ? loadError.message : "Could not load published sermons."))
       .finally(() => setLoading(false));
   }, [loadDashboard]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/ebook/pastoral-qa/research", { cache: "no-store" })
+      .then(async (response) => {
+        const body: unknown = await response.json();
+        if (!response.ok) throw await responseError(response, body);
+        const parsed = z.object({
+          items: z.array(PastoralLibraryResearchSummarySchema).max(200),
+        }).strict().safeParse(body);
+        if (!parsed.success) throw new Error("Saved pastoral research returned an invalid format.");
+        if (active) {
+          setResearchItems(parsed.data.items);
+          setResearchListAvailable(true);
+        }
+      })
+      .catch((loadError: unknown) => {
+        if (active) {
+          setResearchListAvailable(false);
+          setResearchError(loadError instanceof Error ? loadError.message : "Could not load saved research.");
+        }
+      })
+      .finally(() => {
+        if (active) setResearchLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   const record = dashboard?.record ?? null;
   const selectedSermon = dashboard?.sermons.find((sermon) => sermon.videoId === selectedVideoId);
@@ -172,6 +212,90 @@ export default function DirectorPastoralQa() {
       setError(agentError instanceof Error ? agentError.message : "Could not contact the processing assistant.");
     } finally {
       setAgentBusy(false);
+    }
+  }
+
+  async function researchPublishedSermons(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsedQuestion = z.string().trim().min(4).max(300).safeParse(researchQuestion);
+    if (!parsedQuestion.success || researchBusy) {
+      setResearchError(parsedQuestion.success ? "Wait for the current research request to finish." : "Enter a question between 4 and 300 characters.");
+      return;
+    }
+    setResearchBusy(true);
+    setResearchError("");
+    setResearchNotice("");
+    try {
+      const response = await fetch("/api/ebook/pastoral-qa/research", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: parsedQuestion.data }),
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw await responseError(response, body);
+      const parsed = z.object({ item: PastoralLibraryResearchRecordSchema }).strict().safeParse(body);
+      if (!parsed.success) throw new Error("The pastoral research response is invalid.");
+      const item = parsed.data.item;
+      const summary = PastoralLibraryResearchSummarySchema.parse({
+        id: item.id,
+        question: item.question,
+        summary: item.summary,
+        sourceCount: item.sources.length,
+        matchedVideoCount: item.matchedVideoCount,
+        searchedSermonCount: item.searchedSermonCount,
+        createdAt: item.createdAt,
+      });
+      setSelectedResearch(item);
+      setResearchItems((current) => [summary, ...current.filter((saved) => saved.id !== item.id)]);
+      setResearchQuestion("");
+      setResearchNotice("Answer saved with its published-sermon sources.");
+    } catch (requestError) {
+      setResearchError(requestError instanceof Error ? requestError.message : "Could not analyze published sermons.");
+    } finally {
+      setResearchBusy(false);
+    }
+  }
+
+  async function openPastoralResearch(id: string) {
+    if (selectedResearch?.id === id) {
+      setSelectedResearch(null);
+      return;
+    }
+    setResearchBusy(true);
+    setResearchError("");
+    setResearchNotice("");
+    try {
+      const response = await fetch(`/api/ebook/pastoral-qa/research?id=${encodeURIComponent(id)}`, { cache: "no-store" });
+      const body: unknown = await response.json();
+      if (!response.ok) throw await responseError(response, body);
+      const parsed = z.object({ item: PastoralLibraryResearchRecordSchema }).strict().safeParse(body);
+      if (!parsed.success) throw new Error("The saved pastoral research report is invalid.");
+      setSelectedResearch(parsed.data.item);
+    } catch (requestError) {
+      setResearchError(requestError instanceof Error ? requestError.message : "Could not open this research report.");
+    } finally {
+      setResearchBusy(false);
+    }
+  }
+
+  async function deletePastoralResearch(id: string, question: string) {
+    if (!window.confirm(`Permanently delete the saved research for "${question}"? This cannot be undone.`)) return;
+    setResearchBusy(true);
+    setResearchError("");
+    setResearchNotice("");
+    try {
+      const response = await fetch(`/api/ebook/pastoral-qa/research?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const body: unknown = await response.json();
+      if (!response.ok) throw await responseError(response, body);
+      const parsed = z.object({ deleted: z.literal(true) }).strict().safeParse(body);
+      if (!parsed.success) throw new Error("Deleting the research report returned an invalid response.");
+      setResearchItems((current) => current.filter((item) => item.id !== id));
+      setSelectedResearch((current) => current?.id === id ? null : current);
+      setResearchNotice("Saved pastoral research deleted.");
+    } catch (deleteError) {
+      setResearchError(deleteError instanceof Error ? deleteError.message : "Could not delete the research report.");
+    } finally {
+      setResearchBusy(false);
     }
   }
 
@@ -367,13 +491,47 @@ export default function DirectorPastoralQa() {
     try {
       const body = z.object({
         publishedCount: z.number().int().min(0),
+        publishedResearchCount: z.number().int().min(0),
         updatedAt: z.string().datetime(),
       }).parse(await postAction({ action: "publish" }));
-      setNotice(`Published one reader document with ${body.publishedCount} answers from all processed sermons.`);
+      setNotice(`Published ${body.publishedCount} combined answers, including ${body.publishedResearchCount} previously published research reports.`);
     } catch (publishError) {
       setError(publishError instanceof Error ? publishError.message : "Could not publish the reader document.");
     } finally {
       setBusy("");
+    }
+  }
+
+  async function setResearchPublication(item: PastoralLibraryResearchSummary) {
+    if (researchBusy || busy || !researchListAvailable) return;
+    const currentPublishedIds = researchItems.filter((saved) => saved.published).map((saved) => saved.id);
+    const nextPublishedIds = item.published
+      ? currentPublishedIds.filter((id) => id !== item.id)
+      : [item.id, ...currentPublishedIds.filter((id) => id !== item.id)];
+    setResearchBusy(true);
+    setResearchError("");
+    setResearchNotice("");
+    try {
+      const body = z.object({
+        publishedCount: z.number().int().min(0),
+        publishedResearchCount: z.number().int().min(0),
+        updatedAt: z.string().datetime(),
+      }).parse(await postAction({
+        action: "publish",
+        researchReportIds: nextPublishedIds,
+      }));
+      const publishedIds = new Set(nextPublishedIds);
+      setResearchItems((current) => current.map((saved) => ({
+        ...saved,
+        published: publishedIds.has(saved.id),
+      })));
+      setResearchNotice(
+        `${item.published ? "Unpublished" : "Published"} “${item.question}” ${item.published ? "from" : "to"} the public reader (${body.publishedResearchCount} research answers currently published).`,
+      );
+    } catch (publishError) {
+      setResearchError(publishError instanceof Error ? publishError.message : "Could not publish this research answer.");
+    } finally {
+      setResearchBusy(false);
     }
   }
 
@@ -495,6 +653,15 @@ export default function DirectorPastoralQa() {
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [topicProposal]);
+  const groupedResearchSources = useMemo(() => {
+    const groups = new Map<string, { videoId: string; title: string; sources: PastoralResearchSource[] }>();
+    for (const source of selectedResearch?.sources ?? []) {
+      const group = groups.get(source.videoId);
+      if (group) group.sources.push(source);
+      else groups.set(source.videoId, { videoId: source.videoId, title: source.title, sources: [source] });
+    }
+    return [...groups.values()];
+  }, [selectedResearch]);
   const updateProposalCategory = (videoId: string, questionId: string, category: string) => {
     setTopicProposal((current) => current ? ({
       ...current,
@@ -622,6 +789,156 @@ export default function DirectorPastoralQa() {
           </button>
         </form>
       </section>
+      <section className="space-y-4 rounded-2xl border border-violet-900/70 bg-violet-950/15 p-4 sm:p-5">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-violet-300">Cross-sermon research</p>
+          <h2 className="mt-1 text-lg font-semibold text-white">Ask across published sermons</h2>
+          <p className="mt-1 text-sm leading-relaxed text-slate-400">
+            The server scans every published sermon transcript within its configured start and end times, then saves an organized, cited answer and groups its source passages by video. Publish or unpublish each answer directly beside its saved question.
+          </p>
+        </div>
+        <form onSubmit={(event) => void researchPublishedSermons(event)} className="space-y-2">
+          <label htmlFor="pastoral-library-question" className="block text-sm font-medium text-slate-300">
+            Pastoral question
+            <textarea
+              id="pastoral-library-question"
+              value={researchQuestion}
+              onChange={(event) => setResearchQuestion(event.target.value)}
+              maxLength={300}
+              rows={3}
+              disabled={researchBusy}
+              placeholder="For example: How have I taught about forgiving someone who hurt us?"
+              className="mt-2 min-h-24 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-base leading-relaxed text-white placeholder:text-slate-500 disabled:opacity-50"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={researchBusy || researchQuestion.trim().length < 4}
+            className="min-h-12 rounded-xl bg-violet-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
+          >
+            {researchBusy ? "Searching published sermons…" : "Research this question"}
+          </button>
+        </form>
+        {researchBusy && (
+          <p role="status" className="rounded-xl border border-violet-900 bg-slate-950/50 p-3 text-sm text-violet-100">
+            Scanning published sermons within their configured boundaries and analyzing matching passages…
+          </p>
+        )}
+        {researchError && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-3 text-sm text-rose-200">{researchError}</p>}
+        {researchNotice && <p role="status" className="rounded-xl border border-emerald-900 bg-emerald-950/30 p-3 text-sm text-emerald-200">{researchNotice}</p>}
+
+        <div className={selectedResearch
+          ? "grid items-start gap-4 lg:grid-cols-[minmax(18rem,0.9fr)_minmax(0,1.5fr)]"
+          : "grid grid-cols-1 items-start gap-4"}
+        >
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold text-white">Saved research questions</h3>
+            {researchLoading ? (
+              <p className="text-sm text-slate-400">Loading saved research…</p>
+            ) : researchItems.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-400">
+                Your saved cross-sermon answers will appear here.
+              </p>
+            ) : (
+              <ul
+                className={`${selectedResearch ? "space-y-2" : "grid gap-3 sm:grid-cols-2"} max-h-[28rem] overflow-y-auto overscroll-contain`}
+                style={{ WebkitOverflowScrolling: "touch" }}
+              >
+                {researchItems.map((item) => (
+                  <li key={item.id} className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-2">
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => void openPastoralResearch(item.id)}
+                        disabled={researchBusy || busy !== ""}
+                        aria-pressed={selectedResearch?.id === item.id}
+                        className={`min-h-12 w-full rounded-lg border px-3 py-2 text-left disabled:opacity-50 ${
+                          selectedResearch?.id === item.id
+                            ? "border-violet-700 bg-violet-950/40"
+                            : "border-slate-800 bg-slate-950/50"
+                        }`}
+                      >
+                        <span className="block font-semibold text-white">{item.question}</span>
+                        <span className="mt-1 block text-xs text-slate-400">
+                          {item.matchedVideoCount} videos · {item.sourceCount} passages · scanned {item.searchedSermonCount} sermons
+                        </span>
+                      </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void setResearchPublication(item)}
+                          disabled={researchBusy || busy !== "" || !researchListAvailable}
+                          className={`min-h-12 w-full rounded-xl border px-4 text-sm font-bold disabled:opacity-50 ${
+                            item.published
+                              ? "border-amber-800 text-amber-200"
+                              : "border-emerald-800 text-emerald-200"
+                          }`}
+                        >
+                          {researchBusy ? "Working…" : item.published ? "Unpublish" : "Publish"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deletePastoralResearch(item.id, item.question)}
+                          disabled={researchBusy || busy !== "" || item.published}
+                          aria-label={`Delete saved research: ${item.question}`}
+                          title={item.published ? "Unpublish this answer before deleting it." : undefined}
+                          className="min-h-12 w-full rounded-xl border border-rose-900 px-2 text-xs font-semibold text-rose-200 disabled:opacity-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          {selectedResearch && (
+            <section aria-label="Pastoral research answer" className="min-w-0">
+              <article className="space-y-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                <header>
+                  <h3 className="text-base font-bold text-white">{selectedResearch.question}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-violet-100">{selectedResearch.summary}</p>
+                  <p className="mt-2 text-xs text-slate-500">
+                    Scanned {selectedResearch.searchedSermonCount} published sermons within their saved time boundaries; found {selectedResearch.matchedVideoCount} relevant videos.
+                  </p>
+                </header>
+                <div className="space-y-3">
+                  {selectedResearch.sections.map((section, index) => (
+                    <section key={`${section.heading}-${index}`} className="space-y-1 border-t border-slate-800 pt-3">
+                      <h4 className="font-semibold text-white">{section.heading}</h4>
+                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-300">{section.answer}</p>
+                    </section>
+                  ))}
+                </div>
+                <section className="space-y-3 border-t border-slate-800 pt-3">
+                  <h4 className="font-semibold text-white">Videos supporting this answer</h4>
+                  {groupedResearchSources.map((group) => (
+                    <div key={group.videoId} className="space-y-2 rounded-lg border border-slate-800 p-3">
+                      <h5 className="text-sm font-semibold text-amber-200">{group.title}</h5>
+                      <ul className="space-y-2">
+                        {group.sources.map((source) => (
+                          <li key={source.ref}>
+                            <a
+                              href={source.href}
+                              className="block min-h-12 rounded-lg bg-slate-900 p-3 text-sm text-cyan-100 underline-offset-2 focus-visible:underline"
+                            >
+                              <span className="font-semibold">
+                                [{source.ref}] Watch {formatTime(source.startSeconds)}–{formatTime(source.endSeconds)}
+                              </span>
+                              <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </section>
+              </article>
+            </section>
+          )}
+        </div>
+      </section>
       <section className="grid gap-4 rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-center">
         <div>
           <h2 className="text-lg font-semibold text-white">Process published sermons</h2>
@@ -681,13 +998,13 @@ export default function DirectorPastoralQa() {
         <div>
           <h3 className="font-semibold text-white">Publish the combined reader document</h3>
           <p className="mt-1 text-sm leading-relaxed text-slate-400">
-            Combine answered questions from every processed sermon into one searchable public page. Matching questions are combined with their sermon sources.
+            Publish answered per-sermon questions together. Cross-sermon research answers are published or unpublished beside their saved question above.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void publishAllAnswers()}
-          disabled={loading || busy !== ""}
+          disabled={loading || busy !== "" || researchBusy}
           className="min-h-12 rounded-xl bg-emerald-400 px-5 text-sm font-bold text-slate-950 disabled:opacity-50"
         >
           {busy === "publish" ? "Publishing…" : "Publish combined answers"}

@@ -226,7 +226,9 @@ export default function LibraryFaqs() {
   );
   const filteredFaqs = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
-    return faqs.filter((faq) =>
+    return [...faqs]
+      .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
+      .filter((faq) =>
       (!selectedCategory || faq.category === selectedCategory)
       && (!needle || `${faq.question} ${faq.synopsis ?? ""} ${faq.answer} ${faq.category}`.toLocaleLowerCase().includes(needle)),
     );
@@ -240,7 +242,7 @@ export default function LibraryFaqs() {
       group.push(faq);
       groups.set(faq.category, group);
     }
-    return [...groups.entries()].sort(([first], [second]) => first.localeCompare(second));
+    return [...groups.entries()];
   }, [pageFaqs]);
 
   useEffect(() => {
@@ -312,7 +314,7 @@ export default function LibraryFaqs() {
           {pageFaqGroups.map(([category, categoryFaqs]) => (
             <li key={category}>
               <details
-                open={Boolean(selectedCategory)}
+                open={Boolean(selectedCategory) || category === "Pastoral Research"}
                 className="rounded-2xl border border-slate-800 bg-slate-900/40"
               >
                 <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-cyan-200 sm:px-5 lg:px-6">
@@ -322,9 +324,9 @@ export default function LibraryFaqs() {
                   </span>
                 </summary>
                 <ul className="space-y-2 border-t border-slate-800 p-3 sm:p-4 lg:p-5">
-                  {categoryFaqs.map((faq) => (
+                  {categoryFaqs.map((faq, index) => (
                     <li key={faq.id} id={`pastoral-answer-${faq.id}`} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 sm:p-4 lg:p-5">
-                      <details>
+                      <details open={category === "Pastoral Research" && index === 0}>
                         <summary className="flex min-h-12 cursor-pointer items-center text-base font-semibold leading-snug text-white">
                           {faq.question}
                         </summary>

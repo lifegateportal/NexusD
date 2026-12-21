@@ -6,12 +6,16 @@ import {
 } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { env } from "@/lib/env";
 import { libraryVideoHref } from "@/lib/library-video-url";
 import {
+  listPublishedPastoralResearchRecords,
   readPastoralProcessingSettings,
+  readPastoralResearchRecord,
   savePastoralProcessingSettings,
+  setPastoralResearchPublication,
 } from "@/lib/pastoral-qa-store";
 import {
   answerSermonQuestion,
@@ -30,7 +34,9 @@ import {
   SermonPastoralRecordSchema,
   SermonPastoralQuestionSchema,
   PastoralProcessingSettingsSchema,
+  PastoralLibraryResearchIdSchema,
   PastoralTopicUpdateSchema,
+  type PastoralLibraryResearchRecord,
   type SermonPastoralRecord,
 } from "@/lib/schemas/pastoral-qa";
 import { isSermonClip, LibraryVideoCatalogSchema } from "@/lib/schemas/library-video";
@@ -83,7 +89,11 @@ const ActionSchema = z.discriminatedUnion("action", [
         "A question can only have one topic assignment.",
       ),
   }).strict(),
-  z.object({ action: z.literal("publish") }).strict(),
+  z.object({
+    action: z.literal("publish"),
+    researchReportIds: z.array(PastoralLibraryResearchIdSchema).max(200).optional()
+      .refine((ids) => ids === undefined || new Set(ids).size === ids.length, "A research report can only be selected once."),
+  }).strict(),
 ]);
 
 function assertStorageConfigured(): void {
@@ -252,12 +262,16 @@ function validateEditedCitations(text: string, allowed: Set<string>, label: stri
   }
 }
 
-function mergePublishedAnswers(records: SermonPastoralRecord[], allowEmpty = false) {
+function mergePublishedAnswers(
+  records: SermonPastoralRecord[],
+  allowEmpty = false,
+  researchRecords: PastoralLibraryResearchRecord[] = [],
+) {
   const publishedAt = new Date().toISOString();
   const answers = records.flatMap((record) => record.questions
     .filter((question) => question.answer?.trim() && question.synopsis?.trim())
     .map((question) => ({ record, question })));
-  if (!answers.length && !allowEmpty) {
+  if (!answers.length && !researchRecords.length && !allowEmpty) {
     throw new Error("Answer at least one question from a published sermon before publishing the reader document.");
   }
 
@@ -357,13 +371,43 @@ function mergePublishedAnswers(records: SermonPastoralRecord[], allowEmpty = fal
     updatedAt: publishedAt,
     publishedAt,
   }));
+  const researchAnswers = researchRecords.map((record) => {
+    const citedRefs = new Set(
+      [...`${record.summary} ${record.sections.map((section) => section.answer).join(" ")}`
+        .matchAll(/\[(S\d+)\]/g)]
+        .map((match) => match[1]),
+    );
+    const citedSources = record.sources.filter((source) => citedRefs.has(source.ref));
+    if (!citedSources.length) {
+      throw new Error(`The saved research answer "${record.question}" has no cited video sources to publish.`);
+    }
+    return LibraryFaqSchema.parse({
+      id: `pastoral-research-${record.id.replace(/-/g, "")}`,
+      category: "Pastoral Research",
+      question: record.question,
+      synopsis: record.summary,
+      answer: record.sections.map((section) => `${section.heading}\n${section.answer}`).join("\n\n"),
+      sources: citedSources.map((source) => ({
+        ref: source.ref,
+        kind: "video",
+        title: source.title,
+        excerpt: source.excerpt,
+        href: source.href,
+        videoId: source.videoId,
+        startSeconds: source.startSeconds,
+        endSeconds: source.endSeconds,
+      })),
+      updatedAt: publishedAt,
+      publishedAt,
+    });
+  });
   return LibraryFaqCatalogSchema.parse({
     updatedAt: publishedAt,
-    faqs: [...merged, ...separateAnswers],
+    faqs: [...researchAnswers, ...merged, ...separateAnswers],
   });
 }
 
-async function buildPublishedPastoralCatalog(excludedVideoId?: string) {
+async function buildPublishedPastoralCatalog(excludedVideoId?: string, researchReportIds?: string[]) {
   const base = env.R2_PUBLIC_URL?.replace(/\/$/, "");
   if (!base) throw new Error("The published library is not configured.");
   const publishedResponse = await fetch(`${base}/published/videos/index.json`, { cache: "no-store" });
@@ -379,7 +423,14 @@ async function buildPublishedPastoralCatalog(excludedVideoId?: string) {
   );
   const records = (await mapWithConcurrency(videoIds, 6, async (videoId) => readRecord(videoId)))
     .filter((record): record is SermonPastoralRecord => record !== null);
-  return mergePublishedAnswers(records, Boolean(excludedVideoId));
+  const researchRecords = researchReportIds === undefined
+    ? await listPublishedPastoralResearchRecords()
+    : await Promise.all(researchReportIds.map(async (id) => {
+      const record = await readPastoralResearchRecord(id);
+      if (!record) throw new Error(`Selected pastoral research report ${id} is no longer saved.`);
+      return record;
+    }));
+  return mergePublishedAnswers(records, Boolean(excludedVideoId), researchRecords);
 }
 
 export async function GET(request: NextRequest) {
@@ -434,6 +485,8 @@ export async function POST(request: NextRequest) {
       }
       const catalog = await buildPublishedPastoralCatalog(action.videoId);
       await writeJsonObject(PUBLIC_KEY, catalog, true);
+      revalidatePath("/api/library/faqs");
+      revalidatePath("/library/faqs");
       await deleteObject(recordKey(action.videoId));
       return NextResponse.json({
         deletedQuestionCount: record.questions.length,
@@ -654,9 +707,20 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const catalog = await buildPublishedPastoralCatalog();
+    const catalog = await buildPublishedPastoralCatalog(undefined, action.researchReportIds);
     await writeJsonObject(PUBLIC_KEY, catalog, true);
-    return NextResponse.json({ publishedCount: catalog.faqs.length, updatedAt: catalog.updatedAt });
+    revalidatePath("/api/library/faqs");
+    revalidatePath("/library/faqs");
+    if (action.researchReportIds !== undefined) {
+      await setPastoralResearchPublication(action.researchReportIds);
+    }
+    const publishedResearchCount = action.researchReportIds?.length
+      ?? (await listPublishedPastoralResearchRecords()).length;
+    return NextResponse.json({
+      publishedCount: catalog.faqs.length,
+      publishedResearchCount,
+      updatedAt: catalog.updatedAt,
+    });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Sermon processing failed." },

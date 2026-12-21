@@ -18,9 +18,9 @@ export const LibraryFaqSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
   category: z.string().trim().min(1).max(80),
   question: z.string().trim().min(4).max(300),
-  synopsis: z.string().trim().min(1).max(800).optional(),
+  synopsis: z.string().trim().min(1).max(1200).optional(),
   answer: z.string().trim().min(1).max(20000),
-  sources: z.array(LibraryFaqSourceSchema).min(1).max(12),
+  sources: z.array(LibraryFaqSourceSchema).min(1).max(80),
   updatedAt: z.string().datetime(),
   publishedAt: z.string().datetime(),
 }).strict();

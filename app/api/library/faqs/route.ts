@@ -23,7 +23,12 @@ export async function GET() {
       throw new Error(`The published FAQ request failed with HTTP ${response.status}.`);
     }
     const catalog = LibraryFaqCatalogSchema.parse(await response.json() as unknown);
-    return NextResponse.json(catalog, {
+    const faqs = [...catalog.faqs].sort((left, right) => {
+      const byPublishDate = Date.parse(right.publishedAt) - Date.parse(left.publishedAt);
+      if (byPublishDate !== 0) return byPublishDate;
+      return Number(right.category === "Pastoral Research") - Number(left.category === "Pastoral Research");
+    });
+    return NextResponse.json({ ...catalog, faqs }, {
       headers: { "Cache-Control": "public, max-age=60" },
     });
   } catch (error) {

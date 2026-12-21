@@ -65,6 +65,60 @@ export const SermonPastoralDashboardSchema = z.object({
   processingSettings: PastoralProcessingSettingsSchema.default({}),
 }).strict();
 
+export const PastoralLibraryResearchSourceSchema = z.object({
+  ref: z.string().regex(/^S(?:[1-9]\d{0,2})$/).max(4),
+  videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
+  title: z.string().trim().min(1).max(200),
+  excerpt: z.string().trim().min(1).max(3000),
+  href: z.string().max(2000).refine((value) => value.startsWith("/library/videos/")),
+  startSeconds: z.number().finite().min(0),
+  endSeconds: z.number().finite().min(0),
+}).strict().refine(
+  (source) => source.endSeconds > source.startSeconds,
+  { message: "A research source must have a positive time range.", path: ["endSeconds"] },
+);
+
+export const PastoralLibraryResearchIdSchema = z.string().uuid();
+
+export const PastoralLibraryResearchSectionSchema = z.object({
+  heading: z.string().trim().min(1).max(100),
+  answer: z.string().trim().min(1).max(8000),
+}).strict();
+
+export const PastoralLibraryResearchSummarySchema = z.object({
+  id: PastoralLibraryResearchIdSchema,
+  question: z.string().trim().min(4).max(300),
+  summary: z.string().trim().min(1).max(1200),
+  sourceCount: z.number().int().min(1).max(80),
+  matchedVideoCount: z.number().int().min(1).max(500),
+  searchedSermonCount: z.number().int().min(1).max(500),
+  createdAt: z.string().datetime(),
+  published: z.boolean().default(false),
+}).strict().refine(
+  (item) => item.matchedVideoCount <= item.sourceCount
+    && item.sourceCount <= item.searchedSermonCount,
+  { message: "Pastoral research counts are inconsistent." },
+);
+
+export const PastoralLibraryResearchRecordSchema = z.object({
+  id: PastoralLibraryResearchIdSchema,
+  question: z.string().trim().min(4).max(300),
+  summary: z.string().trim().min(1).max(1200),
+  sections: z.array(PastoralLibraryResearchSectionSchema).min(1).max(10),
+  sources: z.array(PastoralLibraryResearchSourceSchema).min(1).max(80),
+  matchedVideoCount: z.number().int().min(1).max(500),
+  searchedSermonCount: z.number().int().min(1).max(500),
+  createdAt: z.string().datetime(),
+}).strict().refine(
+  (record) => record.matchedVideoCount === new Set(record.sources.map((source) => source.videoId)).size
+    && record.matchedVideoCount <= record.searchedSermonCount,
+  { message: "Pastoral research sources or scan counts are inconsistent." },
+);
+
+export const PastoralLibraryResearchIndexSchema = z.object({
+  items: z.array(PastoralLibraryResearchSummarySchema).max(200),
+}).strict();
+
 export const PastoralTopicUpdateSchema = z.object({
   videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/),
   questionId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
@@ -89,3 +143,6 @@ export type PublishedPastoralAnswerCatalog = z.infer<typeof PublishedPastoralAns
 export type PastoralTopicProposal = z.infer<typeof PastoralTopicProposalSchema>;
 export type PastoralProcessingSettings = z.infer<typeof PastoralProcessingSettingsSchema>;
 export type PastoralAgentChatMessage = z.infer<typeof PastoralAgentChatMessageSchema>;
+export type PastoralLibraryResearchSource = z.infer<typeof PastoralLibraryResearchSourceSchema>;
+export type PastoralLibraryResearchSummary = z.infer<typeof PastoralLibraryResearchSummarySchema>;
+export type PastoralLibraryResearchRecord = z.infer<typeof PastoralLibraryResearchRecordSchema>;
