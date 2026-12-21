@@ -15,8 +15,8 @@ export const SermonPastoralQuestionSchema = z.object({
 
 export const PastoralProcessingSettingsSchema = z.object({
   questionsPerVideo: z.number().int().min(1).max(20).default(6),
-  answerMaxWords: z.number().int().min(50).max(1200).default(180),
-  sourceClipMaxSeconds: z.number().int().min(60).max(600).default(120),
+  answerMaxWords: z.number().int().min(50).max(1200).default(300),
+  sourceClipMaxSeconds: z.number().int().min(60).max(600).default(300),
   organizationInstructions: z.string().trim().max(1200).default(""),
 }).strict();
 
@@ -43,6 +43,7 @@ export const SermonPastoralRecordSchema = z.object({
   videoUrl: z.string().url(),
   sermonStartSeconds: z.number().finite().min(0),
   sermonEndSeconds: z.number().finite().min(0),
+  published: z.boolean().default(true),
   updatedAt: z.string().datetime(),
   questions: z.array(SermonPastoralQuestionSchema).max(20),
 }).strict().refine(
@@ -82,6 +83,7 @@ export const PastoralLibraryResearchIdSchema = z.string().uuid();
 
 export const PastoralLibraryResearchSectionSchema = z.object({
   heading: z.string().trim().min(1).max(100),
+  subtitle: z.string().trim().min(1).max(240).optional(),
   answer: z.string().trim().min(1).max(8000),
 }).strict();
 

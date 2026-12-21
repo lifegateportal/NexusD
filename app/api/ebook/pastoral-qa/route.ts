@@ -55,6 +55,11 @@ const ActionSchema = z.discriminatedUnion("action", [
     action: z.literal("save-settings"),
     settings: PastoralProcessingSettingsSchema,
   }).strict(),
+  z.object({
+    action: z.literal("set-publication"),
+    videoId: VideoIdSchema,
+    published: z.boolean(),
+  }).strict(),
   z.object({ action: z.literal("reset"), videoId: VideoIdSchema }).strict(),
   z.object({ action: z.literal("generate"), videoId: VideoIdSchema }).strict(),
   z.object({
@@ -269,7 +274,7 @@ function mergePublishedAnswers(
 ) {
   const publishedAt = new Date().toISOString();
   const answers = records.flatMap((record) => record.questions
-    .filter((question) => question.answer?.trim() && question.synopsis?.trim())
+    .filter((question) => record.published && question.answer?.trim() && question.synopsis?.trim())
     .map((question) => ({ record, question })));
   if (!answers.length && !researchRecords.length && !allowEmpty) {
     throw new Error("Answer at least one question from a published sermon before publishing the reader document.");
@@ -383,10 +388,15 @@ function mergePublishedAnswers(
     }
     return LibraryFaqSchema.parse({
       id: `pastoral-research-${record.id.replace(/-/g, "")}`,
+      answerType: "research",
       category: "Pastoral Research",
       question: record.question,
       synopsis: record.summary,
-      answer: record.sections.map((section) => `${section.heading}\n${section.answer}`).join("\n\n"),
+      answer: record.sections.map((section) => [
+        `### ${section.heading}`,
+        ...(section.subtitle ? [`*${section.subtitle}*`] : []),
+        section.answer,
+      ].join("\n\n")).join("\n\n"),
       sources: citedSources.map((source) => ({
         ref: source.ref,
         kind: "video",
@@ -407,7 +417,11 @@ function mergePublishedAnswers(
   });
 }
 
-async function buildPublishedPastoralCatalog(excludedVideoId?: string, researchReportIds?: string[]) {
+async function buildPublishedPastoralCatalog(
+  excludedVideoId?: string,
+  researchReportIds?: string[],
+  allowEmpty = Boolean(excludedVideoId),
+) {
   const base = env.R2_PUBLIC_URL?.replace(/\/$/, "");
   if (!base) throw new Error("The published library is not configured.");
   const publishedResponse = await fetch(`${base}/published/videos/index.json`, { cache: "no-store" });
@@ -430,7 +444,7 @@ async function buildPublishedPastoralCatalog(excludedVideoId?: string, researchR
       if (!record) throw new Error(`Selected pastoral research report ${id} is no longer saved.`);
       return record;
     }));
-  return mergePublishedAnswers(records, Boolean(excludedVideoId), researchRecords);
+  return mergePublishedAnswers(records, allowEmpty, researchRecords);
 }
 
 export async function GET(request: NextRequest) {
@@ -475,6 +489,28 @@ export async function POST(request: NextRequest) {
         settings: await savePastoralProcessingSettings(action.settings),
       }, {
         headers: { "Cache-Control": "private, no-store" },
+      });
+    }
+
+    if (action.action === "set-publication") {
+      const record = await readRecord(action.videoId);
+      if (!record) {
+        return NextResponse.json({ error: "Process this sermon before changing its answer publication status." }, { status: 404 });
+      }
+      const updatedRecord = SermonPastoralRecordSchema.parse({
+        ...record,
+        published: action.published,
+        updatedAt: new Date().toISOString(),
+      });
+      await writeJsonObject(recordKey(action.videoId), updatedRecord);
+      const catalog = await buildPublishedPastoralCatalog(undefined, undefined, true);
+      await writeJsonObject(PUBLIC_KEY, catalog, true);
+      revalidatePath("/api/library/faqs");
+      revalidatePath("/library/faqs");
+      return NextResponse.json({
+        published: updatedRecord.published,
+        publishedCount: catalog.faqs.length,
+        updatedAt: catalog.updatedAt,
       });
     }
 
@@ -549,6 +585,7 @@ export async function POST(request: NextRequest) {
         videoUrl: video.youtubeUrl,
         sermonStartSeconds: video.sermonStartSeconds,
         sermonEndSeconds: video.sermonEndSeconds,
+        published: existing?.published ?? true,
         updatedAt: now,
         questions,
       });

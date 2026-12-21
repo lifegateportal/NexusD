@@ -16,6 +16,7 @@ export const LibraryFaqSourceSchema = z.object({
 
 export const LibraryFaqSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/),
+  answerType: z.enum(["sermon", "research"]).default("sermon"),
   category: z.string().trim().min(1).max(80),
   question: z.string().trim().min(4).max(300),
   synopsis: z.string().trim().min(1).max(1200).optional(),

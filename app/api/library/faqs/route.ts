@@ -26,7 +26,7 @@ export async function GET() {
     const faqs = [...catalog.faqs].sort((left, right) => {
       const byPublishDate = Date.parse(right.publishedAt) - Date.parse(left.publishedAt);
       if (byPublishDate !== 0) return byPublishDate;
-      return Number(right.category === "Pastoral Research") - Number(left.category === "Pastoral Research");
+      return Number(right.answerType === "research") - Number(left.answerType === "research");
     });
     return NextResponse.json({ ...catalog, faqs }, {
       headers: { "Cache-Control": "public, max-age=60" },

@@ -73,7 +73,10 @@ export async function readPastoralProcessingSettings(): Promise<PastoralProcessi
     }));
     const raw = await result.Body?.transformToString();
     if (!raw) throw new Error("The saved pastoral processing settings are empty.");
-    return PastoralProcessingSettingsSchema.parse(JSON.parse(raw) as unknown);
+    const settings = PastoralProcessingSettingsSchema.parse(JSON.parse(raw) as unknown);
+    return settings.answerMaxWords === 180
+      ? { ...settings, answerMaxWords: 300 }
+      : settings;
   } catch (error) {
     if (error instanceof Error && ["NoSuchKey", "NotFound"].includes(error.name)) {
       return PastoralProcessingSettingsSchema.parse({});

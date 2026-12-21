@@ -20,6 +20,10 @@ function formatSourceTime(seconds: number): string {
     : `${minutes}:${String(remainder).padStart(2, "0")}`;
 }
 
+function isResearchFaq(faq: Faq): boolean {
+  return faq.answerType === "research" || faq.id.startsWith("pastoral-research-");
+}
+
 function renderAnswerLine(
   line: string,
   faq: Faq,
@@ -86,12 +90,20 @@ function FaqAnswer({ faq }: { faq: Faq }) {
         const heading = lines[0].match(/^#{1,3}\s+(.+)$/);
         if (heading) {
           return (
-            <div key={index} className="space-y-2">
-              <h3 className="font-semibold text-white">{renderLine(heading[1], `heading-${index}`)}</h3>
+            <div key={index} className="space-y-2 border-l-2 border-amber-400 pl-4">
+              <h3 className="text-base font-bold leading-snug text-white">{renderLine(heading[1], `heading-${index}`)}</h3>
               {lines.slice(1).map((line, lineIndex) => (
                 <p key={lineIndex} className="whitespace-pre-line">{renderLine(line.replace(/^[-*]\s+/, ""), `${index}-${lineIndex}`)}</p>
               ))}
             </div>
+          );
+        }
+        const subtitle = block.match(/^\*([^*]+)\*$/);
+        if (subtitle) {
+          return (
+            <p key={index} className="text-sm font-medium leading-relaxed text-cyan-200">
+              {renderLine(subtitle[1], `subtitle-${index}`)}
+            </p>
           );
         }
         if (lines.every((line) => /^[-*]\s+/.test(line))) {
@@ -180,6 +192,23 @@ function FaqAnswer({ faq }: { faq: Faq }) {
   );
 }
 
+function FaqList({ faqs }: { faqs: Faq[] }) {
+  return (
+    <ul className="divide-y divide-slate-800 border-y border-slate-800">
+      {faqs.map((faq) => (
+        <li key={faq.id} id={`pastoral-answer-${faq.id}`} className="px-1 py-2 sm:px-2">
+          <details>
+            <summary className="flex min-h-14 cursor-pointer items-center text-base font-semibold leading-snug text-white">
+              {faq.question}
+            </summary>
+            <FaqAnswer faq={faq} />
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function LibraryFaqs() {
   const [faqs, setFaqs] = useState<Faq[]>([]);
   const [query, setQuery] = useState("");
@@ -207,7 +236,7 @@ export default function LibraryFaqs() {
           if (requestedAnswer) {
             requestedAnswerId.current = requestedAnswer.id;
             setQuery(requestedAnswer.question);
-            setSelectedCategory(requestedAnswer.category);
+            setSelectedCategory(isResearchFaq(requestedAnswer) ? "" : requestedAnswer.category);
           }
         }
       })
@@ -221,23 +250,28 @@ export default function LibraryFaqs() {
   }, []);
 
   const categories = useMemo(
-    () => [...new Set(faqs.map((faq) => faq.category))].sort((a, b) => a.localeCompare(b)),
+    () => [...new Set(faqs.filter((faq) => !isResearchFaq(faq)).map((faq) => faq.category))]
+      .sort((a, b) => a.localeCompare(b)),
     [faqs],
   );
   const filteredFaqs = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return [...faqs]
-      .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
+      .sort((left, right) => left.category.localeCompare(right.category)
+        || left.question.localeCompare(right.question)
+        || Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
       .filter((faq) =>
-      (!selectedCategory || faq.category === selectedCategory)
+      (!selectedCategory || (!isResearchFaq(faq) && faq.category === selectedCategory))
       && (!needle || `${faq.question} ${faq.synopsis ?? ""} ${faq.answer} ${faq.category}`.toLocaleLowerCase().includes(needle)),
     );
   }, [faqs, query, selectedCategory]);
   const pageCount = Math.max(1, Math.ceil(filteredFaqs.length / PAGE_SIZE));
   const pageFaqs = filteredFaqs.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const pageResearchFaqs = pageFaqs.filter(isResearchFaq);
   const pageFaqGroups = useMemo(() => {
     const groups = new Map<string, Faq[]>();
     for (const faq of pageFaqs) {
+      if (isResearchFaq(faq)) continue;
       const group = groups.get(faq.category) ?? [];
       group.push(faq);
       groups.set(faq.category, group);
@@ -256,9 +290,13 @@ export default function LibraryFaqs() {
   }, [pageFaqs]);
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const faq of filteredFaqs) counts.set(faq.category, (counts.get(faq.category) ?? 0) + 1);
+    for (const faq of filteredFaqs) {
+      if (isResearchFaq(faq)) continue;
+      counts.set(faq.category, (counts.get(faq.category) ?? 0) + 1);
+    }
     return counts;
   }, [filteredFaqs]);
+  const researchCount = filteredFaqs.filter(isResearchFaq).length;
 
   return (
     <div className="space-y-6">
@@ -310,34 +348,29 @@ export default function LibraryFaqs() {
         <p className="text-xs text-slate-500">
       Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filteredFaqs.length)} of {filteredFaqs.length} answers
         </p>
-        <ul className="space-y-3">
+        <ul className="space-y-8">
           {pageFaqGroups.map(([category, categoryFaqs]) => (
-            <li key={category}>
-              <details
-                open={Boolean(selectedCategory) || category === "Pastoral Research"}
-                className="rounded-2xl border border-slate-800 bg-slate-900/40"
-              >
-                <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-cyan-200 sm:px-5 lg:px-6">
-                  <span>{category}</span>
-                  <span className="shrink-0 text-xs font-medium text-slate-500">
-                    {categoryCounts.get(category) ?? categoryFaqs.length} {(categoryCounts.get(category) ?? categoryFaqs.length) === 1 ? "answer" : "answers"}
-                  </span>
-                </summary>
-                <ul className="space-y-2 border-t border-slate-800 p-3 sm:p-4 lg:p-5">
-                  {categoryFaqs.map((faq, index) => (
-                    <li key={faq.id} id={`pastoral-answer-${faq.id}`} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 sm:p-4 lg:p-5">
-                      <details open={category === "Pastoral Research" && index === 0}>
-                        <summary className="flex min-h-12 cursor-pointer items-center text-base font-semibold leading-snug text-white">
-                          {faq.question}
-                        </summary>
-                        <FaqAnswer faq={faq} />
-                      </details>
-                    </li>
-                  ))}
-                </ul>
-              </details>
+            <li key={category} className="space-y-3">
+              <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-800 pb-3">
+                <h2 className="text-xs font-bold uppercase tracking-[0.18em] text-cyan-200">{category}</h2>
+                <span className="shrink-0 text-xs font-medium text-slate-500">
+                  {categoryCounts.get(category) ?? categoryFaqs.length} {(categoryCounts.get(category) ?? categoryFaqs.length) === 1 ? "answer" : "answers"}
+                </span>
+              </header>
+              <FaqList faqs={categoryFaqs} />
             </li>
           ))}
+          {pageResearchFaqs.length > 0 && (
+            <li className="space-y-3">
+              <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-800 pb-3">
+                <h2 className="text-xs font-bold uppercase tracking-[0.18em] text-amber-300">Research answers</h2>
+                <span className="shrink-0 text-xs font-medium text-slate-500">
+                  {researchCount} {researchCount === 1 ? "answer" : "answers"}
+                </span>
+              </header>
+              <FaqList faqs={pageResearchFaqs} />
+            </li>
+          )}
         </ul>
         <nav aria-label="Pastoral answer pages" className="flex items-center justify-between gap-3">
           <button

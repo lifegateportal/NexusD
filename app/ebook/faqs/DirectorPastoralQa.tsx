@@ -234,7 +234,11 @@ export default function DirectorPastoralQa() {
       const body: unknown = await response.json();
       if (!response.ok) throw await responseError(response, body);
       const parsed = z.object({ item: PastoralLibraryResearchRecordSchema }).strict().safeParse(body);
-      if (!parsed.success) throw new Error("The pastoral research response is invalid.");
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const path = issue?.path.length ? issue.path.join(".") : "response";
+        throw new Error(`The research was saved, but this page could not read its ${path}. Refresh the page and open it from Saved research questions.`);
+      }
       const item = parsed.data.item;
       const summary = PastoralLibraryResearchSummarySchema.parse({
         id: item.id,
@@ -391,6 +395,37 @@ export default function DirectorPastoralQa() {
       );
     } catch (resetError) {
       setError(resetError instanceof Error ? resetError.message : "Could not reset this processed sermon.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function setSelectedSermonPublication(published: boolean) {
+    if (!selectedVideoId || !record || busy) return;
+    setBusy("sermon-publication");
+    setError("");
+    setNotice("");
+    try {
+      const body = z.object({
+        published: z.boolean(),
+        publishedCount: z.number().int().min(0),
+        updatedAt: z.string().datetime(),
+      }).parse(await postAction({
+        action: "set-publication",
+        videoId: selectedVideoId,
+        published,
+      }));
+      setDashboard((current) => current?.record?.videoId === selectedVideoId
+        ? {
+          ...current,
+          record: { ...current.record, published: body.published, updatedAt: body.updatedAt },
+        }
+        : current);
+      setNotice(published
+        ? `Published answers from “${selectedSermon?.title ?? "this sermon"}”. ${body.publishedCount} combined answers are now public.`
+        : `Unpublished all answers from “${selectedSermon?.title ?? "this sermon"}”. The processed answers are retained; ${body.publishedCount} combined answers remain public.`);
+    } catch (publicationError) {
+      setError(publicationError instanceof Error ? publicationError.message : "Could not update this sermon’s publication status.");
     } finally {
       setBusy("");
     }
@@ -713,7 +748,7 @@ export default function DirectorPastoralQa() {
             />
           </label>
           <label className="text-xs font-semibold text-slate-400">
-            Source clip limit (60–600 sec)
+            Source context window (60–600 sec)
             <input
               type="number"
               inputMode="numeric"
@@ -897,8 +932,11 @@ export default function DirectorPastoralQa() {
             <section aria-label="Pastoral research answer" className="min-w-0">
               <article className="space-y-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
                 <header>
-                  <h3 className="text-base font-bold text-white">{selectedResearch.question}</h3>
-                  <p className="mt-2 text-sm leading-relaxed text-violet-100">{selectedResearch.summary}</p>
+                  <h3 className="text-lg font-bold text-white">{selectedResearch.question}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-violet-100">
+                    <span className="mr-2 text-[10px] font-bold uppercase tracking-wider text-violet-300">Overview</span>
+                    {selectedResearch.summary}
+                  </p>
                   <p className="mt-2 text-xs text-slate-500">
                     Scanned {selectedResearch.searchedSermonCount} published sermons within their saved time boundaries; found {selectedResearch.matchedVideoCount} relevant videos.
                   </p>
@@ -907,6 +945,7 @@ export default function DirectorPastoralQa() {
                   {selectedResearch.sections.map((section, index) => (
                     <section key={`${section.heading}-${index}`} className="space-y-1 border-t border-slate-800 pt-3">
                       <h4 className="font-semibold text-white">{section.heading}</h4>
+                      {section.subtitle && <p className="text-sm italic leading-relaxed text-violet-200">{section.subtitle}</p>}
                       <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-300">{section.answer}</p>
                     </section>
                   ))}
@@ -1164,7 +1203,9 @@ export default function DirectorPastoralQa() {
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,0.8fr)] lg:items-start">
             <div>
               <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                {selectedSermon.processed ? "Previously processed" : "Ready to process"} · Pastor Joshua's sermon starts {formatTime(selectedSermon.sermonStartSeconds)}
+                {selectedSermon.processed ? "Previously processed" : "Ready to process"}
+                {record && ` · ${record.published ? "answers published" : "answers unpublished"}`}
+                {` · Pastor Joshua's sermon starts ${formatTime(selectedSermon.sermonStartSeconds)}`}
               </p>
               <h3 className="mt-1 text-lg font-semibold text-white">{selectedSermon.title}</h3>
               <a
@@ -1201,6 +1242,14 @@ export default function DirectorPastoralQa() {
                 : selectedSermon.processed
                   ? "Refresh questions & source clips"
                   : "Generate possible questions"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void setSelectedSermonPublication(!record?.published)}
+              disabled={busy !== "" || !record || !record.questions.some((question) => question.answer?.trim() && question.synopsis?.trim())}
+              className={`min-h-12 rounded-xl border px-4 text-sm font-semibold disabled:opacity-50 ${record?.published ? "border-amber-800 text-amber-200" : "border-emerald-800 text-emerald-200"}`}
+            >
+              {busy === "sermon-publication" ? "Updating publication…" : record?.published ? "Unpublish sermon answers" : "Publish sermon answers"}
             </button>
             <button
               type="button"
