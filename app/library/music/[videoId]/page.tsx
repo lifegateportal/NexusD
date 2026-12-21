@@ -34,7 +34,7 @@ export default async function LibraryMusicVideoPage({ params }: Props) {
           ← All music
         </Link>
         <article className="mt-3">
-          <div className="overflow-hidden rounded-xl border border-slate-800 bg-black">
+          <div className="rounded-xl border border-slate-800 bg-black">
             <LibraryYouTubePlayer videoId={video.videoId} title={video.title} />
           </div>
           <header className="border-b border-slate-800 py-5">

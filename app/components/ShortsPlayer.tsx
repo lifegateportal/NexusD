@@ -32,6 +32,11 @@ type PreviewStyle = CSSProperties & {
   "--preview-width-desktop"?: string;
 };
 
+type NativeFullscreenVideo = HTMLVideoElement & {
+  webkitDisplayingFullscreen?: boolean;
+  webkitEnterFullscreen?: () => void;
+};
+
 function framePosition(slot: ShortFrameSlot, timeSeconds: number): ShortCropKeyframe {
   const frames = [...slot.keyframes].sort((a, b) => a.timeSeconds - b.timeSeconds);
   if (frames.length === 0) return { timeSeconds, x: 50, y: 50, zoom: 1, fit: slot.fit };
@@ -224,14 +229,24 @@ export default function ShortsPlayer({
   }, [project.slug, project.thumbnailUrl, sourceIdentity]);
 
   useEffect(() => {
+    const video = videoRef.current as NativeFullscreenVideo | null;
     const updateFullscreen = () => {
-      setIsFullscreen(document.fullscreenElement === fullscreenContainerRef.current);
+      setIsFullscreen(
+        document.fullscreenElement === fullscreenContainerRef.current
+        || Boolean(video?.webkitDisplayingFullscreen),
+      );
     };
     document.addEventListener("fullscreenchange", updateFullscreen);
+    document.addEventListener("webkitfullscreenchange", updateFullscreen);
+    video?.addEventListener("webkitbeginfullscreen", updateFullscreen);
+    video?.addEventListener("webkitendfullscreen", updateFullscreen);
     return () => {
       document.removeEventListener("fullscreenchange", updateFullscreen);
+      document.removeEventListener("webkitfullscreenchange", updateFullscreen);
+      video?.removeEventListener("webkitbeginfullscreen", updateFullscreen);
+      video?.removeEventListener("webkitendfullscreen", updateFullscreen);
     };
-  }, []);
+  }, [videoUrl]);
 
   useEffect(() => {
     setYoutubeReady(false);
@@ -572,8 +587,13 @@ export default function ShortsPlayer({
         await container.requestFullscreen();
         return;
       } catch {
-        setPlayerError("");
+        // Continue to the native video fallback for browsers that restrict element fullscreen.
       }
+    }
+    const video = videoRef.current as NativeFullscreenVideo | null;
+    if (video?.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();
+      return;
     }
     setIsFullscreen(true);
   }

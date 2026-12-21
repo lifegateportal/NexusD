@@ -31,6 +31,19 @@
 }
 
 @layer utilities {
+  .library-video-player-frame {
+    position: absolute !important;
+    inset: 0 !important;
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    border: 0 !important;
+  }
+}
+
+@layer components {
   .safe-area-frame {
     padding-top: env(safe-area-inset-top);
     padding-right: env(safe-area-inset-right);

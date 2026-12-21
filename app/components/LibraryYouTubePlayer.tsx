@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { loadYouTubeApi } from "@/lib/youtube-iframe-api";
 import type { YouTubePlayerInstance } from "@/lib/youtube-iframe-api";
 
@@ -16,12 +16,9 @@ type Props = {
   onClose?: () => void;
 };
 
-type ViewportBounds = {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-};
+function pinPlayerFrame(player: YouTubePlayerInstance) {
+  player.getIframe().classList.add("library-video-player-frame");
+}
 
 export default function LibraryYouTubePlayer({
   videoId,
@@ -41,6 +38,8 @@ export default function LibraryYouTubePlayer({
   const boundsRef = useRef({ startSeconds, endSeconds, initialTimeSeconds, editing });
   const seekingRef = useRef(false);
   const controlsTimeoutRef = useRef<number | undefined>(undefined);
+  const fallbackScrollYRef = useRef<number | null>(null);
+  const playerDebugEnabledRef = useRef(false);
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(startSeconds);
@@ -48,19 +47,84 @@ export default function LibraryYouTubePlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [error, setError] = useState("");
-  const [viewportBounds, setViewportBounds] = useState<ViewportBounds | null>(null);
+  const [playerDebugEnabled, setPlayerDebugEnabled] = useState(false);
+  const [playerDebugSnapshot, setPlayerDebugSnapshot] = useState("");
 
   boundsRef.current = { startSeconds, endSeconds, initialTimeSeconds, editing };
+
+  useEffect(() => {
+    const enabled = new URLSearchParams(window.location.search).get("player-debug") === "1";
+    playerDebugEnabledRef.current = enabled;
+    setPlayerDebugEnabled(enabled);
+  }, []);
+
+  const capturePlayerDiagnostics = useCallback((event: string) => {
+    if (!playerDebugEnabledRef.current) return;
+    const frame = playerFrameRef.current;
+    const iframe = playerRef.current?.getIframe();
+    const frameRect = frame?.getBoundingClientRect();
+    const iframeRect = iframe?.getBoundingClientRect();
+    const visualViewport = window.visualViewport;
+    const iframeStyle = iframe ? window.getComputedStyle(iframe) : null;
+
+    setPlayerDebugSnapshot(JSON.stringify({
+      event,
+      userAgent: navigator.userAgent,
+      viewport: {
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        visualWidth: visualViewport?.width,
+        visualHeight: visualViewport?.height,
+        visualOffsetLeft: visualViewport?.offsetLeft,
+        visualOffsetTop: visualViewport?.offsetTop,
+        pageXOffset: window.pageXOffset,
+        pageYOffset: window.pageYOffset,
+        screenOrientation: screen.orientation?.type,
+      },
+      playerIsFullscreen: document.fullscreenElement === containerRef.current,
+      fullscreenElement: document.fullscreenElement?.tagName ?? "none",
+      frame: frameRect && {
+        left: frameRect.left,
+        top: frameRect.top,
+        width: frameRect.width,
+        height: frameRect.height,
+      },
+      iframe: iframeRect && {
+        left: iframeRect.left,
+        top: iframeRect.top,
+        width: iframeRect.width,
+        height: iframeRect.height,
+      },
+      iframeStyle: iframeStyle && {
+        position: iframeStyle.position,
+        left: iframeStyle.left,
+        top: iframeStyle.top,
+        width: iframeStyle.width,
+        height: iframeStyle.height,
+        transform: iframeStyle.transform,
+      },
+    }));
+  }, []);
+
+  useEffect(() => {
+    if (!playerDebugEnabled) return;
+    const captureViewportChange = () => {
+      window.requestAnimationFrame(() => capturePlayerDiagnostics("viewport-change"));
+    };
+
+    window.addEventListener("resize", captureViewportChange);
+    window.addEventListener("orientationchange", captureViewportChange);
+    window.visualViewport?.addEventListener("resize", captureViewportChange);
+    return () => {
+      window.removeEventListener("resize", captureViewportChange);
+      window.removeEventListener("orientationchange", captureViewportChange);
+      window.visualViewport?.removeEventListener("resize", captureViewportChange);
+    };
+  }, [playerDebugEnabled, capturePlayerDiagnostics]);
 
   const timelineStart = editing ? 0 : startSeconds;
   const timelineEnd = editing ? duration || endSeconds || 0 : endSeconds ?? duration;
   const seekEnd = Math.max(timelineStart + 0.1, timelineEnd);
-  const fullscreenWidth = viewportBounds
-    ? Math.min(viewportBounds.width, viewportBounds.height * 16 / 9)
-    : 0;
-  const fullscreenHeight = viewportBounds
-    ? Math.min(viewportBounds.height, viewportBounds.width * 9 / 16)
-    : 0;
 
   useEffect(() => {
     setReady(false);
@@ -84,7 +148,7 @@ export default function LibraryYouTubePlayer({
           controls: 0,
           disablekb: 1,
           enablejsapi: 1,
-          fs: 0,
+          fs: 1,
           playsinline: 1,
           rel: 0,
           ...(initialTime > 0 ? { start: Math.floor(initialTime) } : {}),
@@ -95,21 +159,14 @@ export default function LibraryYouTubePlayer({
             if (disposed) return;
             const player = playerRef.current;
             if (!player) return;
-            const iframe = player.getIframe();
-            iframe.style.position = "absolute";
-            iframe.style.inset = "0";
-            iframe.style.display = "block";
-            iframe.style.width = "100%";
-            iframe.style.height = "100%";
-            iframe.style.maxWidth = "100%";
-            iframe.style.maxHeight = "100%";
-            iframe.style.border = "0";
+            pinPlayerFrame(player);
             player.unloadModule("captions");
             const initialDuration = player.getDuration();
             if (Number.isFinite(initialDuration) && initialDuration > 0) setDuration(initialDuration);
             player.seekTo(initialTime, true);
             setCurrentTime(initialTime);
             setReady(true);
+            window.requestAnimationFrame(() => capturePlayerDiagnostics("player-ready"));
             timer = window.setInterval(() => {
               const activePlayer = playerRef.current;
               if (!activePlayer) return;
@@ -132,8 +189,13 @@ export default function LibraryYouTubePlayer({
           },
           onApiChange: () => playerRef.current?.unloadModule("captions"),
           onStateChange: () => {
-            playerRef.current?.unloadModule("captions");
-            setPlaying(playerRef.current?.getPlayerState() === api.PlayerState.PLAYING);
+            const activePlayer = playerRef.current;
+            if (activePlayer) {
+              pinPlayerFrame(activePlayer);
+              activePlayer.unloadModule("captions");
+              setPlaying(activePlayer.getPlayerState() === api.PlayerState.PLAYING);
+              window.requestAnimationFrame(() => capturePlayerDiagnostics("youtube-state-change"));
+            }
           },
           onError: (event: { data: number }) => {
             setError(`YouTube could not play this video in an embedded player (error ${event.data}).`);
@@ -158,36 +220,6 @@ export default function LibraryYouTubePlayer({
     };
     document.addEventListener("fullscreenchange", updateFullscreen);
     return () => document.removeEventListener("fullscreenchange", updateFullscreen);
-  }, []);
-
-  useEffect(() => {
-    const updateViewport = () => {
-      const viewport = window.visualViewport;
-      const nextBounds = {
-        left: viewport?.offsetLeft ?? 0,
-        top: viewport?.offsetTop ?? 0,
-        width: viewport?.width ?? window.innerWidth,
-        height: viewport?.height ?? window.innerHeight,
-      };
-      setViewportBounds((current) =>
-        current
-        && current.left === nextBounds.left
-        && current.top === nextBounds.top
-        && current.width === nextBounds.width
-        && current.height === nextBounds.height
-          ? current
-          : nextBounds,
-      );
-    };
-    updateViewport();
-    window.addEventListener("resize", updateViewport);
-    window.visualViewport?.addEventListener("resize", updateViewport);
-    window.visualViewport?.addEventListener("scroll", updateViewport);
-    return () => {
-      window.removeEventListener("resize", updateViewport);
-      window.visualViewport?.removeEventListener("resize", updateViewport);
-      window.visualViewport?.removeEventListener("scroll", updateViewport);
-    };
   }, []);
 
   useEffect(() => {
@@ -238,29 +270,51 @@ export default function LibraryYouTubePlayer({
     setPlaying(true);
   }
 
+  function enterViewportFullscreenFallback() {
+    fallbackScrollYRef.current = window.scrollY;
+    const maxScrollTop = Math.max(
+      0,
+      (document.scrollingElement?.scrollHeight ?? 0) - window.innerHeight,
+    );
+    if (maxScrollTop > window.scrollY) {
+      window.scrollTo(0, window.scrollY + 1);
+    }
+    window.requestAnimationFrame(() => {
+      setIsFullscreen(true);
+      window.requestAnimationFrame(() => capturePlayerDiagnostics("css-fullscreen-fallback"));
+    });
+  }
+
   async function toggleFullscreen() {
     const container = containerRef.current;
     if (isFullscreen) {
-      if (document.fullscreenElement === container) {
-        try {
-          await document.exitFullscreen();
-        } catch (fullscreenError) {
-          setError(fullscreenError instanceof Error ? fullscreenError.message : "Could not exit fullscreen.");
-        }
-      } else {
+      if (!document.fullscreenElement) {
         setIsFullscreen(false);
+        const previousScrollY = fallbackScrollYRef.current;
+        fallbackScrollYRef.current = null;
+        if (previousScrollY !== null) {
+          window.requestAnimationFrame(() => window.scrollTo(0, previousScrollY));
+        }
+        return;
+      }
+      try {
+        await document.exitFullscreen();
+      } catch (fullscreenError) {
+        setError(fullscreenError instanceof Error ? fullscreenError.message : "Could not exit fullscreen.");
       }
       return;
     }
+    setError("");
     if (container?.requestFullscreen) {
       try {
         await container.requestFullscreen();
+        window.requestAnimationFrame(() => capturePlayerDiagnostics("native-fullscreen"));
         return;
       } catch {
         setError("");
       }
     }
-    setIsFullscreen(true);
+    enterViewportFullscreenFallback();
   }
 
   const controlsHidden = isFullscreen && !controlsVisible;
@@ -269,34 +323,22 @@ export default function LibraryYouTubePlayer({
     <div
       ref={containerRef}
       className={isFullscreen
-        ? "fixed inset-0 z-[100] h-dvh w-full overflow-hidden bg-black"
+        ? "fixed inset-0 z-[100] flex h-dvh w-full items-center justify-center overflow-hidden bg-black"
         : "w-full"}
-      style={isFullscreen && viewportBounds
-        ? {
-          left: `${viewportBounds.left}px`,
-          top: `${viewportBounds.top}px`,
-          right: "auto",
-          bottom: "auto",
-          width: `${viewportBounds.width}px`,
-          height: `${viewportBounds.height}px`,
-        }
-        : undefined}
+      style={isFullscreen ? { width: "100dvw", height: "100dvh" } : undefined}
       onPointerDown={revealControls}
       onPointerMove={revealControls}
     >
       <div
         ref={playerFrameRef}
         className={isFullscreen
-          ? "absolute overflow-hidden bg-black"
-          : "relative mx-auto aspect-video w-full overflow-hidden bg-black"}
+          ? "relative overflow-hidden rounded-none bg-black"
+          : "relative mx-auto aspect-video w-full overflow-hidden rounded-xl bg-black"}
         style={isFullscreen
           ? {
-            left: "50%",
-            top: "50%",
-            width: `${fullscreenWidth}px`,
-            height: `${fullscreenHeight}px`,
+            width: "min(100dvw, 177.7778dvh)",
+            height: "min(100dvh, 56.25dvw)",
             aspectRatio: "16 / 9",
-            transform: "translate(-50%, -50%)",
           }
           : undefined}
       >
@@ -310,6 +352,11 @@ export default function LibraryYouTubePlayer({
           <p role="alert" className="absolute inset-x-2 top-2 rounded-lg bg-rose-950/90 p-3 text-xs text-rose-100">
             {error}
           </p>
+        )}
+        {playerDebugEnabled && (
+          <pre className={`max-h-48 max-w-[min(95vw,34rem)] overflow-auto whitespace-pre-wrap break-all rounded-lg bg-black/90 p-2 text-[10px] leading-4 text-emerald-200 ${isFullscreen ? "fixed left-2 top-2 z-[200]" : "mt-2"}`}>
+            {playerDebugSnapshot || "Waiting for player measurements…"}
+          </pre>
         )}
         <div className="absolute right-2 top-2 flex gap-2">
           <button
@@ -346,7 +393,7 @@ export default function LibraryYouTubePlayer({
         : isFullscreen
         ? "absolute bottom-0 left-1/2 z-[102] flex w-full max-w-none -translate-x-1/2 items-center gap-2 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3 pb-[max(env(safe-area-inset-bottom),_1rem)] pt-6 lg:px-6 lg:pb-4"
         : "mx-auto mt-2 flex w-full max-w-5xl items-center gap-2"}
-        style={isFullscreen ? { width: `${fullscreenWidth}px` } : undefined}
+        style={isFullscreen ? { width: "min(100dvw, 177.7778dvh)" } : undefined}
       >
         <button
           type="button"
@@ -385,7 +432,7 @@ export default function LibraryYouTubePlayer({
           }`}
           style={isFullscreen
             ? {
-              width: `${fullscreenWidth}px`,
+              width: "min(100dvw, 177.7778dvh)",
               bottom: "calc(4.5rem + env(safe-area-inset-bottom))",
             }
             : undefined}

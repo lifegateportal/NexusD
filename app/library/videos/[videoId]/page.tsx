@@ -55,7 +55,7 @@ export default async function LibraryVideoPage({ params, searchParams }: Props) 
           ← All sermons
         </Link>
         <article className="mt-3">
-          <div className="overflow-hidden rounded-xl border border-slate-800 bg-black">
+          <div className="rounded-xl border border-slate-800 bg-black">
             <LibraryYouTubePlayer
               videoId={video.videoId}
               title={video.title}
