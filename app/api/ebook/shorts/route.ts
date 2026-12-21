@@ -5,7 +5,9 @@ import {
   listPrivateShorts,
   listPublicShorts,
   publishShort,
+  PublishedShortOrderError,
   readPrivateShort,
+  reorderPublicShorts,
   savePrivateShort,
   unpublishShort,
 } from "@/lib/shorts-store";
@@ -22,6 +24,11 @@ const ActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("publish-youtube"), url: z.string().url().max(2000) }).strict(),
   z.object({ action: z.literal("unpublish"), slug: ShortSlugSchema }).strict(),
   z.object({ action: z.literal("delete"), slug: ShortSlugSchema }).strict(),
+  z.object({
+    action: z.literal("reorder-published"),
+    slugs: z.array(ShortSlugSchema).max(500)
+      .refine((slugs) => new Set(slugs).size === slugs.length, "Published short IDs must be unique."),
+  }).strict(),
 ]);
 
 function authConfigured(): boolean {
@@ -60,6 +67,16 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (action.action === "reorder-published") {
+      try {
+        return NextResponse.json({ catalog: await reorderPublicShorts(action.slugs) });
+      } catch (error) {
+        if (error instanceof PublishedShortOrderError) {
+          return NextResponse.json({ error: error.message }, { status: 409 });
+        }
+        throw error;
+      }
+    }
     if (action.action === "publish-youtube") {
       const videoId = getYoutubeVideoIdFromUrl(action.url);
       if (!videoId) {

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent } from "react";
 import { z } from "zod";
+import DragReorderList from "@/app/components/DragReorderList";
 import ShortsPlayer from "@/app/components/ShortsPlayer";
 import ShortsTimeline, { type ShortsTimelineItem } from "@/app/components/ShortsTimeline";
 import { deleteShortSource, getShortSource, saveShortSource } from "@/lib/short-video-store";
@@ -12,6 +13,7 @@ import {
   ShortAppearancePresetSchema,
   ShortCatalogSchema,
   GeneratedShortSuggestionsSchema,
+  PublicShortCatalogSchema,
   ShortOverlayPresetResponseSchema,
   ShortOverlaySchema,
   ShortProjectSchema,
@@ -332,9 +334,13 @@ function presetLayerToOverlay(
 export default function ShortsStudio() {
   const [videos, setVideos] = useState<Video[]>([]);
   const [shorts, setShorts] = useState<ShortSummary[]>([]);
+  const [publishedShorts, setPublishedShorts] = useState<
+    z.infer<typeof PublicShortCatalogSchema>["shorts"]
+  >([]);
   const [selectedVideoId, setSelectedVideoId] = useState("");
   const [directYoutubeUrl, setDirectYoutubeUrl] = useState("");
   const [shortSearch, setShortSearch] = useState("");
+  const [shortFilter, setShortFilter] = useState<"all" | "draft" | "published">("all");
   const [project, setProject] = useState<ShortProject | null>(null);
   const [rangeDraft, setRangeDraft] = useState<{ startSeconds: number; endSeconds: number } | null>(null);
   const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
@@ -395,11 +401,28 @@ export default function ShortsStudio() {
   );
   const visibleShorts = useMemo(() => {
     const query = shortSearch.trim().toLowerCase();
-    if (!query) return shorts;
-    return shorts.filter((short) =>
-      `${short.title} ${short.sourceType} ${short.status}`.toLowerCase().includes(query),
+    const filtered = shorts.filter((short) =>
+      (shortFilter === "all" || short.status === shortFilter)
+      && (!query || `${short.title} ${short.sourceType} ${short.status}`.toLowerCase().includes(query)),
     );
-  }, [shortSearch, shorts]);
+    if (shortFilter === "draft") return filtered;
+    const publishedOrder = new Map(publishedShorts.map((short, index) => [short.slug, index] as const));
+    return filtered.sort((first, second) =>
+      (publishedOrder.get(first.slug) ?? Number.MAX_SAFE_INTEGER)
+      - (publishedOrder.get(second.slug) ?? Number.MAX_SAFE_INTEGER),
+    );
+  }, [publishedShorts, shortFilter, shortSearch, shorts]);
+  const visiblePublishedShorts = useMemo(() => {
+    const query = shortSearch.trim().toLowerCase();
+    return publishedShorts.filter((short) =>
+      !query
+      || `${short.title} ${short.sourceType} ${short.videoTitle ?? ""} published`.toLowerCase().includes(query),
+    );
+  }, [publishedShorts, shortSearch]);
+  const savedShortCount = shorts.filter((short) => short.status === "draft").length + publishedShorts.length;
+  const hasVisibleShorts = shortFilter === "draft"
+    ? visibleShorts.length > 0
+    : visibleShorts.length > 0 || visiblePublishedShorts.length > 0;
   const captureProjectSlug = project?.slug ?? "";
   const captureVideoId = project?.source.type === "youtube" ? project.source.videoId : "";
   const captureSourceKey = project
@@ -506,17 +529,20 @@ export default function ShortsStudio() {
     Promise.all([
       requestJson("/api/ebook/videos", { cache: "no-store" }),
       requestJson("/api/ebook/shorts", { cache: "no-store" }),
+      requestJson("/api/library/shorts", { cache: "no-store" }),
       requestJson("/api/ebook/shorts/settings", { cache: "no-store" }),
-    ]).then(async ([videoBody, shortBody, settingsBody]) => {
+    ]).then(async ([videoBody, shortBody, publicShortBody, settingsBody]) => {
       const videoCatalog = DirectorVideoCatalogSchema.safeParse(videoBody);
       const shortCatalog = ShortCatalogSchema.safeParse(shortBody);
+      const publicShortCatalog = PublicShortCatalogSchema.safeParse(publicShortBody);
       const settings = ShortAgentSettingsSchema.safeParse(settingsBody);
-      if (!videoCatalog.success || !shortCatalog.success || !settings.success) {
+      if (!videoCatalog.success || !shortCatalog.success || !publicShortCatalog.success || !settings.success) {
         throw new Error("Nexus Director returned an invalid video or Shorts catalog.");
       }
       if (active) {
         setVideos(videoCatalog.data.videos);
         setShorts(shortCatalog.data.shorts);
+        setPublishedShorts(publicShortCatalog.data.shorts);
         setAgentInstructions(settings.data.instructions);
         setOverlayPresets(settings.data.overlayPresets);
         setAppearancePresets(settings.data.appearancePresets);
@@ -739,10 +765,39 @@ export default function ShortsStudio() {
   }, [project]);
 
   async function refreshShorts(): Promise<void> {
-    const body = await requestJson("/api/ebook/shorts", { cache: "no-store" });
+    const [body, publicBody] = await Promise.all([
+      requestJson("/api/ebook/shorts", { cache: "no-store" }),
+      requestJson("/api/library/shorts", { cache: "no-store" }),
+    ]);
     const parsed = ShortCatalogSchema.safeParse(body);
-    if (!parsed.success) throw new Error("Nexus Director returned an invalid Shorts catalog.");
+    const publicParsed = PublicShortCatalogSchema.safeParse(publicBody);
+    if (!parsed.success || !publicParsed.success) {
+      throw new Error("Nexus Director returned an invalid Shorts catalog.");
+    }
     setShorts(parsed.data.shorts);
+    setPublishedShorts(publicParsed.data.shorts);
+  }
+
+  async function savePublishedOrder(slugs: string[]): Promise<void> {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const body = await requestJson("/api/ebook/shorts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reorder-published", slugs }),
+      });
+      const parsed = z.object({ catalog: PublicShortCatalogSchema }).strict().safeParse(body);
+      if (!parsed.success) throw new Error("The published Shorts order response is invalid.");
+      setPublishedShorts(parsed.data.catalog.shorts);
+      setNotice("Published Shorts order saved.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save the published Shorts order.");
+      throw saveError;
+    } finally {
+      setBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -2736,8 +2791,14 @@ export default function ShortsStudio() {
     }
   }
 
-  async function unpublishProject() {
-    if (!project) return;
+  async function unpublishProject(slug = project?.slug) {
+    if (!slug) return;
+    const title = publishedShorts.find((short) => short.slug === slug)?.title
+      ?? shorts.find((short) => short.slug === slug)?.title
+      ?? (project?.slug === slug ? project.title : slug);
+    if (!window.confirm(
+      `Unpublish "${title}" from the public Library? It will remain in Shorts Studio as a draft.`,
+    )) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -2745,15 +2806,17 @@ export default function ShortsStudio() {
       await requestJson("/api/ebook/shorts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "unpublish", slug: project.slug }),
+        body: JSON.stringify({ action: "unpublish", slug }),
       });
-      const body = await requestJson(`/api/ebook/shorts/${encodeURIComponent(project.slug)}`, { cache: "no-store" });
-      const parsed = ShortProjectSchema.safeParse(body);
-      if (!parsed.success) throw new Error("The unpublished short response is invalid.");
-      skipHistoryRef.current = true;
-      setProject(parsed.data);
+      if (project?.slug === slug) {
+        const body = await requestJson(`/api/ebook/shorts/${encodeURIComponent(slug)}`, { cache: "no-store" });
+        const parsed = ShortProjectSchema.safeParse(body);
+        if (!parsed.success) throw new Error("The unpublished short response is invalid.");
+        skipHistoryRef.current = true;
+        setProject(parsed.data);
+      }
       await refreshShorts();
-      setNotice("Short removed from the public Library; the private draft remains.");
+      setNotice(`"${title}" was removed from the public Library and kept as a draft.`);
     } catch (unpublishError) {
       setError(unpublishError instanceof Error ? unpublishError.message : "Could not unpublish this short.");
     } finally {
@@ -2761,26 +2824,41 @@ export default function ShortsStudio() {
     }
   }
 
-  async function deleteProject() {
-    if (!project || project.status === "published") return;
+  async function deleteProject(slug = project?.slug) {
+    if (!slug || (project?.slug === slug && project.status === "published")) return;
+    const savedShort = shorts.find((short) => short.slug === slug);
+    if (savedShort?.status === "published") return;
+    const title = savedShort?.title ?? (project?.slug === slug ? project.title : "this draft");
+    const isSavedDraft = savedShort?.status === "draft";
+    if (!window.confirm(
+      isSavedDraft
+        ? `Permanently delete "${title}" and its saved edit history? This cannot be undone.`
+        : `Discard the unsaved draft "${title}"? This cannot be undone.`,
+    )) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      await requestJson("/api/ebook/shorts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "delete", slug: project.slug }),
-      });
-      setProject(null);
-      setLocalVideoUrl(null);
-      localFileRef.current = null;
+      if (isSavedDraft) {
+        await requestJson("/api/ebook/shorts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", slug }),
+        });
+      }
+      if (project?.slug === slug) {
+        setProject(null);
+        setLocalVideoUrl(null);
+        localFileRef.current = null;
+      }
       await refreshShorts();
       try {
-        await deleteShortSource(project.slug);
-        setNotice("Private short draft deleted.");
+        await deleteShortSource(slug);
+        setNotice(isSavedDraft ? "Private short draft and its edit history deleted." : "Unsaved short draft discarded.");
       } catch {
-        setNotice("Private short draft deleted, but its local browser source could not be removed.");
+        setNotice(isSavedDraft
+          ? "Private short draft deleted, but its local browser source could not be removed."
+          : "Unsaved draft discarded, but its local browser source could not be removed.");
       }
     } catch (deleteError) {
       setError(deleteError instanceof Error ? deleteError.message : "Could not delete this short.");
@@ -2885,6 +2963,90 @@ export default function ShortsStudio() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function renderDraftItems(items: ShortSummary[]) {
+    return items.map((short) => {
+      return (
+        <li key={short.slug}>
+          <div className="flex min-w-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => openProject(short.slug)}
+              disabled={busy}
+              className={`min-h-12 min-w-0 flex-1 rounded-xl border px-3 py-2 text-left ${
+                project?.slug === short.slug
+                  ? "border-cyan-700 bg-cyan-950/30"
+                  : "border-slate-800 bg-slate-900/40"
+              }`}
+            >
+              <span className="block truncate text-sm font-semibold text-white">{short.title}</span>
+              <span className="mt-0.5 block text-xs text-slate-400">{short.status} · {short.sourceType}</span>
+            </button>
+            {short.status === "draft" && (
+              <button
+                type="button"
+                onClick={() => void deleteProject(short.slug)}
+                disabled={busy}
+                aria-label={`Delete draft ${short.title}`}
+                className="min-h-12 min-w-12 rounded-lg border border-rose-900 px-1 text-xs font-semibold text-rose-300 disabled:opacity-50"
+              >
+                Delete
+              </button>
+            )}
+          </div>
+        </li>
+      );
+    });
+  }
+
+  function renderPublishedItems(items: typeof publishedShorts) {
+    return (
+      <DragReorderList
+        items={items}
+        getKey={(short) => short.slug}
+        getLabel={(short) => short.title}
+        onReorder={(reordered) => savePublishedOrder(reordered.map((short) => short.slug))}
+        disabled={busy || Boolean(shortSearch.trim())}
+        label="Published Shorts order"
+        listClassName="grid max-h-[55dvh] gap-3 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-2 lg:max-h-[70dvh] 2xl:grid-cols-3"
+        itemClassName="min-w-0"
+        renderItem={(short, _index, dragHandle) => {
+          const orderIndex = publishedShorts.findIndex((item) => item.slug === short.slug);
+          return (
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openProject(short.slug)}
+                disabled={busy}
+                aria-label={`Open ${short.title} in Shorts Studio`}
+                className={`min-h-16 min-w-0 flex-1 rounded-xl border px-3 py-2 text-left ${
+                  project?.slug === short.slug
+                    ? "border-cyan-700 bg-cyan-950/30"
+                    : "border-slate-800 bg-slate-900/40"
+                }`}
+              >
+                <span className="block line-clamp-2 text-sm font-semibold text-white">{short.title}</span>
+                <span className="mt-1 block text-xs text-slate-400">published · {short.sourceType}</span>
+              </button>
+              <span className="w-6 shrink-0 text-center text-xs tabular-nums text-slate-400">
+                {orderIndex < 0 ? "—" : orderIndex + 1}
+              </span>
+              <button
+                type="button"
+                onClick={() => void unpublishProject(short.slug)}
+                disabled={busy}
+                aria-label={`Unpublish ${short.title}`}
+                className="min-h-12 rounded-lg border border-amber-800 px-2 text-xs font-semibold text-amber-100 disabled:opacity-50"
+              >
+                Unpublish
+              </button>
+              {dragHandle}
+            </div>
+          );
+        }}
+      />
+    );
   }
 
   if (loading) {
@@ -3089,12 +3251,12 @@ export default function ShortsStudio() {
         </section>
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(14rem,0.7fr)_minmax(0,1.8fr)] lg:gap-5">
+      <div className={`grid items-start gap-4 lg:gap-5 ${project ? "lg:grid-cols-[minmax(14rem,0.7fr)_minmax(0,1.8fr)]" : "grid-cols-1"}`}>
         <aside className="flex min-w-0 flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-lg font-semibold text-white">Your shorts <span className="text-sm font-normal text-slate-400">({shorts.length})</span></h3>
+            <h3 className="text-lg font-semibold text-white">Your shorts <span className="text-sm font-normal text-slate-400">({savedShortCount})</span></h3>
           </div>
-          {shorts.length > 0 && (
+          {savedShortCount > 0 && (
             <label className="block text-xs font-medium text-slate-300">
               Find a saved short
               <input
@@ -3106,35 +3268,73 @@ export default function ShortsStudio() {
               />
             </label>
           )}
-          {shorts.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-400">Saved drafts and published shorts will appear here.</p>
-          ) : visibleShorts.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-400">No saved shorts match that search.</p>
-          ) : (
-            <ul className="max-h-[42dvh] space-y-2 overflow-y-auto overscroll-contain pr-1 lg:max-h-[65dvh]" style={{ WebkitOverflowScrolling: "touch" }}>
-              {visibleShorts.map((short) => (
-                <li key={short.slug}>
-                  <button
-                    type="button"
-                    onClick={() => openProject(short.slug)}
-                    disabled={busy}
-                    className={`min-h-12 w-full rounded-xl border px-3 py-2 text-left ${
-                      project?.slug === short.slug
-                        ? "border-cyan-700 bg-cyan-950/30"
-                        : "border-slate-800 bg-slate-900/40"
-                    }`}
-                  >
-                    <span className="block truncate text-sm font-semibold text-white">{short.title}</span>
-                    <span className="mt-0.5 block text-xs text-slate-400">{short.status} · {short.sourceType}</span>
-                  </button>
-                </li>
+          {savedShortCount > 0 && (
+            <div role="group" aria-label="Filter saved shorts" className="grid grid-cols-3 gap-1">
+              {([
+                ["all", `All (${savedShortCount})`],
+                ["draft", `Drafts (${shorts.filter((short) => short.status === "draft").length})`],
+                ["published", `Published (${publishedShorts.length})`],
+              ] as const).map(([filter, label]) => (
+                <button
+                  key={filter}
+                  type="button"
+                  aria-pressed={shortFilter === filter}
+                  onClick={() => setShortFilter(filter)}
+                  className={`min-h-12 rounded-lg border px-1 text-xs font-semibold ${
+                    shortFilter === filter
+                      ? "border-cyan-700 bg-cyan-950/40 text-cyan-100"
+                      : "border-slate-800 text-slate-300"
+                  }`}
+                >
+                  {label}
+                </button>
               ))}
+            </div>
+          )}
+          {shortFilter !== "draft" && publishedShorts.length > 0 && (
+            <p className="text-xs leading-relaxed text-slate-400">
+              Published shorts are grouped below in public Library order. Drag a handle to rearrange; focus a handle and use the arrow keys as an alternative.
+              {shortSearch.trim() ? " Clear search to rearrange the full list." : ""}
+            </p>
+          )}
+          {savedShortCount === 0 ? (
+            <p className="rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-400">Saved drafts and published shorts will appear here.</p>
+          ) : !hasVisibleShorts ? (
+            <p className="rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-400">
+              {shortFilter === "all" ? "No saved shorts match that search." : `No ${shortFilter} shorts match that search.`}
+            </p>
+          ) : shortFilter === "all" ? (
+            <div className="space-y-4">
+              {visibleShorts.some((short) => short.status === "draft") && (
+                <section aria-label="Draft shorts">
+                  <h4 className="mb-2 flex items-center justify-between text-xs font-bold uppercase tracking-wide text-slate-300">
+                    Drafts<span className="font-normal text-slate-500">{visibleShorts.filter((short) => short.status === "draft").length}</span>
+                  </h4>
+                  <ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+                    {renderDraftItems(visibleShorts.filter((short) => short.status === "draft"))}
+                  </ul>
+                </section>
+              )}
+              {visiblePublishedShorts.length > 0 && (
+                <section aria-label="Published shorts">
+                  <h4 className="mb-2 flex items-center justify-between text-xs font-bold uppercase tracking-wide text-slate-300">
+                    Published<span className="font-normal text-slate-500">{visiblePublishedShorts.length}</span>
+                  </h4>
+                  {renderPublishedItems(visiblePublishedShorts)}
+                </section>
+              )}
+            </div>
+          ) : shortFilter === "draft" ? (
+            <ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+              {renderDraftItems(visibleShorts)}
             </ul>
+          ) : (
+            renderPublishedItems(visiblePublishedShorts)
           )}
         </aside>
 
         {!project ? (
-          <section className="flex min-h-36 items-center justify-center rounded-2xl border border-dashed border-slate-700 p-5 text-center text-sm text-slate-400">
+          <section className="hidden">
             Choose a transcribed video to start editing, or open a saved short.
           </section>
         ) : (
@@ -3189,7 +3389,7 @@ export default function ShortsStudio() {
                   </button>
                 )}
                 {project.status === "published" && (
-                  <button type="button" onClick={unpublishProject} disabled={busy} className="flex min-h-12 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-xl border border-amber-800 px-2 text-xs font-semibold text-amber-200 disabled:opacity-50 sm:px-4 sm:text-sm lg:flex-none">
+                  <button type="button" onClick={() => void unpublishProject()} disabled={busy} className="flex min-h-12 min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-xl border border-amber-800 px-2 text-xs font-semibold text-amber-200 disabled:opacity-50 sm:px-4 sm:text-sm lg:flex-none">
                     Unpublish
                   </button>
                 )}
@@ -4994,8 +5194,8 @@ export default function ShortsStudio() {
               </details>
               <div className="flex flex-wrap gap-2 border-t border-slate-800 pt-4">
                 {project.status === "draft" && (
-                  <button type="button" onClick={deleteProject} disabled={busy} className="min-h-12 rounded-xl border border-rose-900 px-4 text-sm font-semibold text-rose-300 disabled:opacity-50">
-                    Delete draft
+                  <button type="button" onClick={() => void deleteProject()} disabled={busy} className="min-h-12 rounded-xl border border-rose-900 px-4 text-sm font-semibold text-rose-300 disabled:opacity-50">
+                    {shorts.some((short) => short.slug === project.slug) ? "Delete draft" : "Discard draft"}
                   </button>
                 )}
                 <button type="button" onClick={addAiSuggestions} disabled={busy || !(project.source.type === "upload" ? project.sourceTranscript?.length : selectedVideo?.segments.length)} className="min-h-12 rounded-xl border border-violet-800 px-4 text-sm font-semibold text-violet-200 disabled:opacity-50">

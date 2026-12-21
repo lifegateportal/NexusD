@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import { z } from "zod";
+import DragReorderList from "@/app/components/DragReorderList";
 import LibraryYouTubePlayer from "@/app/components/LibraryYouTubePlayer";
 import LibraryVideoOrderEditor from "@/app/ebook/library/LibraryVideoOrderEditor";
 import { DirectorVideoCatalogSchema, LibraryVideoSegmentSchema } from "@/lib/schemas/library-video";
@@ -12,134 +13,6 @@ const ErrorSchema = z.object({ error: z.string() });
 type Catalog = z.infer<typeof DirectorVideoCatalogSchema>;
 type Video = Catalog["videos"][number];
 type Action = "save-transcript" | "save-details" | "approve" | "unpublish" | "delete";
-
-function DragReorderList<T>({
-  items,
-  getKey,
-  getLabel,
-  onReorder,
-  disabled,
-  label,
-}: {
-  items: T[];
-  getKey: (item: T) => string;
-  getLabel: (item: T) => string;
-  onReorder: (items: T[]) => void;
-  disabled: boolean;
-  label: string;
-}) {
-  const listRef = useRef<HTMLOListElement>(null);
-  const sourceIndexRef = useRef<number | null>(null);
-  const targetIndexRef = useRef<number | null>(null);
-  const displayItemsRef = useRef(items);
-  const [displayItems, setDisplayItems] = useState(items);
-  const [sourceIndex, setSourceIndex] = useState<number | null>(null);
-  const [targetIndex, setTargetIndex] = useState<number | null>(null);
-
-  useEffect(() => {
-    displayItemsRef.current = items;
-    setDisplayItems(items);
-  }, [items]);
-
-  function startDrag(index: number, event: PointerEvent<HTMLButtonElement>) {
-    if (disabled || event.button !== 0) return;
-    event.preventDefault();
-    sourceIndexRef.current = index;
-    targetIndexRef.current = index;
-    displayItemsRef.current = items;
-    setDisplayItems(items);
-    setSourceIndex(index);
-    setTargetIndex(index);
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-
-  function updateTarget(event: PointerEvent<HTMLOListElement>) {
-    const list = listRef.current;
-    if (sourceIndexRef.current === null || !list) return;
-    const rows = [...list.querySelectorAll<HTMLElement>("[data-order-index]")];
-    if (!rows.length) return;
-    const firstBounds = rows[0].getBoundingClientRect();
-    const lastBounds = rows[rows.length - 1].getBoundingClientRect();
-    let nextIndex: number | null = null;
-    if (event.clientY <= firstBounds.top) nextIndex = 0;
-    else if (event.clientY >= lastBounds.bottom) nextIndex = rows.length - 1;
-    else {
-      const target = rows.find((row) => {
-        const bounds = row.getBoundingClientRect();
-        return event.clientY >= bounds.top && event.clientY <= bounds.bottom;
-      });
-      if (target) nextIndex = Number(target.dataset.orderIndex);
-    }
-    if (nextIndex !== null) {
-      const currentIndex = sourceIndexRef.current;
-      if (currentIndex !== null && currentIndex !== nextIndex) {
-        const reordered = [...displayItemsRef.current];
-        const [moved] = reordered.splice(currentIndex, 1);
-        reordered.splice(nextIndex, 0, moved);
-        displayItemsRef.current = reordered;
-        sourceIndexRef.current = nextIndex;
-        setDisplayItems(reordered);
-        setSourceIndex(nextIndex);
-      }
-      targetIndexRef.current = nextIndex;
-      setTargetIndex(nextIndex);
-    }
-
-    const listBounds = list.getBoundingClientRect();
-    if (event.clientY < listBounds.top + 32) list.scrollTop -= 12;
-    else if (event.clientY > listBounds.bottom - 32) list.scrollTop += 12;
-  }
-
-  function finishDrag() {
-    if (sourceIndexRef.current !== null) onReorder(displayItemsRef.current);
-    sourceIndexRef.current = null;
-    targetIndexRef.current = null;
-    setSourceIndex(null);
-    setTargetIndex(null);
-  }
-
-  function cancelDrag() {
-    sourceIndexRef.current = null;
-    targetIndexRef.current = null;
-    setSourceIndex(null);
-    setTargetIndex(null);
-  }
-
-  return (
-    <ol
-      ref={listRef}
-      aria-label={label}
-      onPointerMove={updateTarget}
-      onPointerUp={finishDrag}
-      onPointerCancel={cancelDrag}
-      className="max-h-80 divide-y divide-slate-800 overflow-y-auto overscroll-contain"
-    >
-      {displayItems.map((item, index) => (
-        <li
-          key={getKey(item)}
-          data-order-index={index}
-          className={`flex min-w-0 items-center gap-3 py-2 transition-[transform,background-color,box-shadow] duration-150 first:pt-0 last:pb-0 ${sourceIndex === index ? "relative z-10 scale-[1.01] rounded-lg bg-slate-800 shadow-lg ring-1 ring-cyan-400/70" : ""} ${targetIndex === index && sourceIndex !== null && sourceIndex !== index ? "border-t-2 border-cyan-400" : ""}`}
-        >
-          <span className="w-8 shrink-0 text-center text-sm tabular-nums text-slate-500">{index + 1}</span>
-          <span className="min-w-0 flex-1 text-sm font-medium text-slate-200">{getLabel(item)}</span>
-          <button
-            type="button"
-            aria-label={`Drag to reorder ${getLabel(item)}`}
-            disabled={disabled}
-            onPointerDown={(event) => startDrag(index, event)}
-            className="flex min-h-12 min-w-12 cursor-grab touch-none select-none items-center justify-center rounded-lg border border-slate-700 text-slate-300 active:cursor-grabbing disabled:opacity-40"
-          >
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="h-5 w-5">
-              <circle cx="8" cy="5" r="1.5" /><circle cx="16" cy="5" r="1.5" />
-              <circle cx="8" cy="12" r="1.5" /><circle cx="16" cy="12" r="1.5" />
-              <circle cx="8" cy="19" r="1.5" /><circle cx="16" cy="19" r="1.5" />
-            </svg>
-          </button>
-        </li>
-      ))}
-    </ol>
-  );
-}
 
 async function responseError(response: Response, body: unknown): Promise<Error> {
   const parsed = ErrorSchema.safeParse(body);

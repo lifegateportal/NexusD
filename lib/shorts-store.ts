@@ -311,12 +311,13 @@ export async function publishShort(projectInput: unknown): Promise<ShortProject>
   delete publicProject.sourceTranscript;
   const published = ShortProjectSchema.parse({ ...publicProject, updatedAt: new Date().toISOString() });
   await writeJsonObject(`published/shorts/${published.slug}.json`, published, true);
+  const existingPosition = catalog.shorts.findIndex((short) => short.slug === published.slug);
+  const publicSummary = publicSummaryFor(published);
   await writeJsonObject(PUBLIC_CATALOG_KEY, PublicShortCatalogSchema.parse({
     updatedAt: new Date().toISOString(),
-    shorts: [
-      publicSummaryFor(published),
-      ...catalog.shorts.filter((short) => short.slug !== published.slug),
-    ],
+    shorts: existingPosition < 0
+      ? [publicSummary, ...catalog.shorts]
+      : catalog.shorts.map((short, index) => index === existingPosition ? publicSummary : short),
   }), true);
   await savePrivateShort(project, "published");
   return ShortProjectSchema.parse({ ...project, status: "published", updatedAt: published.updatedAt });
@@ -327,6 +328,33 @@ export async function listPublicShorts() {
   return raw
     ? PublicShortCatalogSchema.parse(raw)
     : { updatedAt: new Date().toISOString(), shorts: [] };
+}
+
+export class PublishedShortOrderError extends Error {}
+
+export async function reorderPublicShorts(slugs: string[]) {
+  const catalog = await listPublicShorts();
+  const submitted = new Set(slugs);
+  if (
+    submitted.size !== slugs.length
+    || catalog.shorts.length !== slugs.length
+    || catalog.shorts.some((short) => !submitted.has(short.slug))
+  ) {
+    throw new PublishedShortOrderError("Order must include every published short exactly once.");
+  }
+
+  const shortsBySlug = new Map(catalog.shorts.map((short) => [short.slug, short] as const));
+  const shorts = slugs.map((slug) => {
+    const short = shortsBySlug.get(slug);
+    if (!short) throw new PublishedShortOrderError("The published Shorts list changed. Reload and try again.");
+    return short;
+  });
+  const updatedCatalog = PublicShortCatalogSchema.parse({
+    updatedAt: new Date().toISOString(),
+    shorts,
+  });
+  await writeJsonObject(PUBLIC_CATALOG_KEY, updatedCatalog, true);
+  return updatedCatalog;
 }
 
 export async function readPublicShort(slug: string): Promise<ShortProject | null> {
