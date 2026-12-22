@@ -24,6 +24,13 @@ function isResearchFaq(faq: Faq): boolean {
   return faq.answerType === "research" || faq.id.startsWith("pastoral-research-");
 }
 
+function isAnsweredFromMultipleSermons(faq: Faq): boolean {
+  const sermonIds = new Set(faq.sources
+    .filter((source) => source.kind === "video")
+    .map((source) => source.videoId ?? source.href));
+  return sermonIds.size > 1;
+}
+
 function renderAnswerLine(
   line: string,
   faq: Faq,
@@ -257,8 +264,7 @@ export default function LibraryFaqs() {
   const filteredFaqs = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return [...faqs]
-      .sort((left, right) => left.category.localeCompare(right.category)
-        || left.question.localeCompare(right.question)
+      .sort((left, right) => left.question.localeCompare(right.question)
         || Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
       .filter((faq) =>
       (!selectedCategory || (!isResearchFaq(faq) && faq.category === selectedCategory))
@@ -267,17 +273,8 @@ export default function LibraryFaqs() {
   }, [faqs, query, selectedCategory]);
   const pageCount = Math.max(1, Math.ceil(filteredFaqs.length / PAGE_SIZE));
   const pageFaqs = filteredFaqs.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const pageResearchFaqs = pageFaqs.filter(isResearchFaq);
-  const pageFaqGroups = useMemo(() => {
-    const groups = new Map<string, Faq[]>();
-    for (const faq of pageFaqs) {
-      if (isResearchFaq(faq)) continue;
-      const group = groups.get(faq.category) ?? [];
-      group.push(faq);
-      groups.set(faq.category, group);
-    }
-    return [...groups.entries()];
-  }, [pageFaqs]);
+  const pageMultipleSermonFaqs = pageFaqs.filter(isAnsweredFromMultipleSermons);
+  const pageSingleSermonFaqs = pageFaqs.filter((faq) => !isAnsweredFromMultipleSermons(faq));
 
   useEffect(() => {
     const answerId = requestedAnswerId.current;
@@ -288,15 +285,8 @@ export default function LibraryFaqs() {
     item?.scrollIntoView({ behavior: "smooth", block: "start" });
     requestedAnswerId.current = null;
   }, [pageFaqs]);
-  const categoryCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const faq of filteredFaqs) {
-      if (isResearchFaq(faq)) continue;
-      counts.set(faq.category, (counts.get(faq.category) ?? 0) + 1);
-    }
-    return counts;
-  }, [filteredFaqs]);
-  const researchCount = filteredFaqs.filter(isResearchFaq).length;
+  const multipleSermonCount = filteredFaqs.filter(isAnsweredFromMultipleSermons).length;
+  const singleSermonCount = filteredFaqs.length - multipleSermonCount;
 
   return (
     <div className="space-y-6">
@@ -349,26 +339,26 @@ export default function LibraryFaqs() {
       Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, filteredFaqs.length)} of {filteredFaqs.length} answers
         </p>
         <ul className="space-y-8">
-          {pageFaqGroups.map(([category, categoryFaqs]) => (
-            <li key={category} className="space-y-3">
-              <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-800 pb-3">
-                <h2 className="text-xs font-bold uppercase tracking-[0.18em] text-cyan-200">{category}</h2>
-                <span className="shrink-0 text-xs font-medium text-slate-500">
-                  {categoryCounts.get(category) ?? categoryFaqs.length} {(categoryCounts.get(category) ?? categoryFaqs.length) === 1 ? "answer" : "answers"}
-                </span>
-              </header>
-              <FaqList faqs={categoryFaqs} />
-            </li>
-          ))}
-          {pageResearchFaqs.length > 0 && (
+          {pageMultipleSermonFaqs.length > 0 && (
             <li className="space-y-3">
               <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-800 pb-3">
-                <h2 className="text-xs font-bold uppercase tracking-[0.18em] text-amber-300">Research answers</h2>
+                <h2 className="text-sm font-bold tracking-wide text-cyan-200">Answered From Multiple Sermons</h2>
                 <span className="shrink-0 text-xs font-medium text-slate-500">
-                  {researchCount} {researchCount === 1 ? "answer" : "answers"}
+                  {multipleSermonCount} {multipleSermonCount === 1 ? "answer" : "answers"}
                 </span>
               </header>
-              <FaqList faqs={pageResearchFaqs} />
+              <FaqList faqs={pageMultipleSermonFaqs} />
+            </li>
+          )}
+          {pageSingleSermonFaqs.length > 0 && (
+            <li className="space-y-3">
+              <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-800 pb-3">
+                <h2 className="text-sm font-bold tracking-wide text-amber-200">Answered From One Sermon</h2>
+                <span className="shrink-0 text-xs font-medium text-slate-500">
+                  {singleSermonCount} {singleSermonCount === 1 ? "answer" : "answers"}
+                </span>
+              </header>
+              <FaqList faqs={pageSingleSermonFaqs} />
             </li>
           )}
         </ul>
