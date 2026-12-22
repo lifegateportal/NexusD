@@ -462,6 +462,7 @@ export const EbookJobStateSchema = z.object({
   frontMatter: FrontBackMatterSchema.nullable().default(null),
   backMatter: BackMatterSchema.nullable().default(null),
   exportUrls: z.object({ pdfUrl: z.string(), epubUrl: z.string(), docxUrl: z.string() }).partial().nullable().default(null),
+  coverHtml: z.string().max(1_000_000).optional(),
   currentStage: z.string().default(""),
   progress: z.object({ total: z.number(), completed: z.number() }).default({ total: 0, completed: 0 }),
   errorLog: z.array(z.string()).default([]),

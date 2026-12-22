@@ -602,6 +602,10 @@ function EbookPageClient() {
       if (liveTranscripts && liveTranscripts.length > 0) {
         jobState = { ...jobState, transcripts: liveTranscripts };
       }
+      const liveCoverHtml = liveJobStateRef.current?.coverHtml;
+      if (liveCoverHtml !== undefined) {
+        jobState = { ...jobState, coverHtml: liveCoverHtml };
+      }
       jobState = ebookManifest
         ? {
             ...jobState,
@@ -638,7 +642,7 @@ function EbookPageClient() {
         status: jobState.status,
         jobState,
         publishedSlug: existing?.publishedSlug,
-        coverImageUrl: existing?.coverImageUrl,
+        coverImageUrl: ebookManifest?.coverImageUrl ?? existing?.coverImageUrl,
         authorImageUrl: existing?.authorImageUrl,
       };
       await saveEbookProject(project);
@@ -1031,11 +1035,26 @@ function EbookPageClient() {
     id: string,
     coverImageUrl?: string,
     authorImageUrl?: string,
+    coverHtml?: string,
   ) => {
     const p = await loadFullEbookProject(id);
     if (!p) return;
+    const activeJobState = id === currentProjectId
+      && liveJobStateRef.current?.jobId === p.jobState.jobId
+      ? liveJobStateRef.current
+      : p.jobState;
+    const updatedJobState = coverHtml !== undefined
+      ? EbookJobStateSchema.parse({ ...activeJobState, coverHtml, updatedAt: new Date().toISOString() })
+      : activeJobState;
     const updated: EbookProject = {
       ...p,
+      updatedAt: new Date().toISOString(),
+      jobState: updatedJobState,
+      bookTitle: updatedJobState.manifestMetadata?.bookTitle
+        ?? updatedJobState.architecture?.bookTitle
+        ?? p.bookTitle,
+      chapterCount: updatedJobState.chapters.length,
+      totalWordCount: updatedJobState.chapters.reduce((sum, chapter) => sum + chapter.totalWordCount, 0),
       ...(coverImageUrl  !== undefined ? { coverImageUrl  } : {}),
       ...(authorImageUrl !== undefined ? { authorImageUrl } : {}),
     };
@@ -1062,7 +1081,7 @@ function EbookPageClient() {
     if (updated.publishedSlug) {
       handlePublish(updated).catch(() => {});
     }
-  }, [handlePublish, loadFullEbookProject]);
+  }, [currentProjectId, handlePublish, loadFullEbookProject]);
 
   // ── Manifest handlers ─────────────────────────────────────────────────────
 
@@ -1075,12 +1094,13 @@ function EbookPageClient() {
     setEbookManifest(manifest);
   }, []);
 
-  const handleEbookUpdate = useCallback((manifest: EbookManifest) => {
+  const handleEbookUpdate = useCallback((manifest: EbookManifest, coverHtml?: string) => {
     setEbookManifest(manifest);
     const currentJob = liveJobStateRef.current ?? ebookJobState;
     if (!currentJob) return;
     const updatedJobState = EbookJobStateSchema.safeParse({
       ...currentJob,
+      ...(coverHtml !== undefined ? { coverHtml } : {}),
       chapters: manifest.chapters,
       frontMatter: manifest.frontMatter,
       backMatter: manifest.backMatter ?? null,
@@ -1113,6 +1133,20 @@ function EbookPageClient() {
         console.error("[EbookPage] Could not persist the edited ebook manifest:", error);
       });
   }, [ebookJobState]);
+
+  const handleCoverGenerated = useCallback(async (coverImageUrl: string, coverHtml: string) => {
+    if (ebookManifest) {
+      const updatedManifest = { ...ebookManifest, coverImageUrl };
+      setEbookManifest(updatedManifest);
+      handleEbookUpdate(updatedManifest, coverHtml);
+    }
+    if (currentProjectId) {
+      await handleUpdateImages(currentProjectId, coverImageUrl, undefined, coverHtml);
+      setStatusMsg({ type: "success", text: "Book cover generated and saved to the project." });
+      return;
+    }
+    setStatusMsg({ type: "success", text: "Book cover generated. Save the project to keep it with this book." });
+  }, [currentProjectId, ebookManifest, handleEbookUpdate, handleUpdateImages]);
 
   const handlePipelineSnapshotChange = useCallback((snapshot: EbookPipelineSnapshot | null) => {
     setEbookPipelineSnapshot(snapshot);
@@ -1368,6 +1402,7 @@ function EbookPageClient() {
                 {ebookManifest ? (
                   <ManuscriptEditor
                     manifest={ebookManifest}
+                    coverHtml={ebookJobState?.coverHtml ?? null}
                     onChange={(updated) => {
                       setEbookManifest(updated);
                       handleEbookUpdate(updated);
@@ -1425,6 +1460,7 @@ function EbookPageClient() {
                   handleEbookUpdate(updated);
                   setStatusMsg({ type: "success", text: summary });
                 }}
+                onCoverGenerated={handleCoverGenerated}
                 onOpenManuscript={() => setActiveTab("manuscript")}
               />
             </div>

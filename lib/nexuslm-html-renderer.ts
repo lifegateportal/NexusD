@@ -163,3 +163,53 @@ export async function renderHtmlToPdfBuffer(html: string): Promise<Buffer> {
   const pageSize = pageSizeFromHtml(html);
   return renderHtmlPdf(html, pageSize);
 }
+
+export async function renderHtmlToCoverPngBuffer(html: string): Promise<Buffer> {
+  if (!html.trim()) throw new Error("The book cover HTML is empty.");
+  const width = 6 * NEXUSLM_CSS_PX_PER_INCH;
+  const height = 9 * NEXUSLM_CSS_PX_PER_INCH;
+  const coverSetup = `<style id="nexuslm-cover-renderer">
+    html, body { box-sizing: border-box !important; width: 6in !important; height: 9in !important; min-width: 6in !important; min-height: 9in !important; max-width: 6in !important; max-height: 9in !important; margin: 0 !important; overflow: hidden !important; }
+    *, *::before, *::after { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    @page { size: 6in 9in; margin: 0; }
+  </style>`;
+  const renderHtml = /<\/head\s*>/i.test(html)
+    ? html.replace(/<\/head\s*>/i, `${coverSetup}</head>`)
+    : `${coverSetup}${html}`;
+  const executablePath = await chromium.executablePath();
+  const browser = await playwrightChromium.launch({
+    args: [...chromium.args, "--no-sandbox", "--disable-setuid-sandbox"],
+    executablePath,
+    headless: true,
+  });
+
+  try {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor: 3,
+      javaScriptEnabled: false,
+      colorScheme: "light",
+    });
+    const page = await context.newPage();
+    await page.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (url.startsWith("data:") || url.startsWith("blob:") || url.startsWith("about:blank")) {
+        await route.continue();
+        return;
+      }
+      await route.abort();
+    });
+    await page.emulateMedia({ media: "print" });
+    await page.emulateMedia({ media: "screen" });
+    await page.setContent(injectRenderSetup(renderHtml), {
+      timeout: RENDER_TIMEOUT_MS,
+      waitUntil: "load",
+    });
+    await waitForRenderedAssets(page);
+    const png = await page.screenshot({ type: "png", animations: "disabled" });
+    await context.close();
+    return png;
+  } finally {
+    await browser.close();
+  }
+}

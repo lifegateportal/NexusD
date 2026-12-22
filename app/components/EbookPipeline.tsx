@@ -3764,6 +3764,12 @@ export function EbookPipeline({
             return next;
           });
 
+          rawTranscriptResults.push({ label, text: rawText });
+          acc.transcripts = [...rawTranscriptResults];
+          sourceTranscriptsRef.current = [...rawTranscriptResults];
+          setSourceTranscripts([...rawTranscriptResults]);
+          await checkpoint("filtering");
+
           // ── Per-slot signal filter — skipped in Simple Direct mode so that
           //    chapter generation receives full raw slot transcript content. ──
           let slotText = rawText;
@@ -3787,12 +3793,12 @@ export function EbookPipeline({
             addLog(`  ↷ ${label} Simple Direct mode — skipping signal filter, using full raw transcript`);
           }
 
-          rawTranscriptResults.push({ label, text: rawText });
           filteredTranscriptResults.push({ label, text: slotText });
         }
         masterTranscript = filteredTranscriptResults
           .map((t) => `[${t.label}]\n${t.text}`)
           .join("\n\n═══════════════════════════════════════\n\n");
+        sourceTranscriptsRef.current = [...rawTranscriptResults];
         setSourceTranscripts(rawTranscriptResults);
         addLog(`Master transcript assembled — ${countWords(masterTranscript).toLocaleString()} words after per-slot filtering`);
 

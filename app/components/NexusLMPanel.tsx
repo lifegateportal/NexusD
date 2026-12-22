@@ -54,9 +54,11 @@ import {
 type NexusLMPanelProps = {
   conversationKey: string;
   manifest: EbookManifest | null;
+  coverHtml?: string | null;
   pipelineSnapshot: EbookPipelineSnapshot | null;
   transcripts: Array<{ label: string; text: string }>;
   onManifestChange: (manifest: EbookManifest, summary: string) => void;
+  onCoverGenerated: (coverImageUrl: string, coverHtml: string) => Promise<void>;
   onOpenManuscript: () => void;
 };
 
@@ -68,6 +70,7 @@ type Message = {
   content: string;
   format?: "plain" | "markdown";
   attachments?: Array<{ id: string; name: string }>;
+  coverImageUrl?: string;
 };
 type Source = { id: string; label: string; excerpt: string };
 type ChatAttachment = NexusLMChatAttachment;
@@ -218,6 +221,10 @@ function inferMode(instruction: string, selectedMode: Mode): Mode {
   if (/\b(vet|challenge|question|assumption|contradiction|weak|gap|skeptic|critique)\b/.test(text)) return "socratic";
   if (/\b(edit|rewrite|revise|enrich|expand|shorten|tighten|change|improve|fix)\b/.test(text)) return "edit";
   return selectedMode === "ask" ? "ask" : selectedMode;
+}
+
+function isBookCoverRequest(instruction: string): boolean {
+  return /\b(?:create|generate|design|make|produce|draw|render)\b.{0,100}\b(?:book\s+)?cover\b|\b(?:book\s+)?cover\b.{0,100}\b(?:create|generate|design|make|produce|draw|render)\b/i.test(instruction);
 }
 
 function isAuditIntent(text: string): boolean {
@@ -785,7 +792,7 @@ function DocumentPreview({
   );
 }
 
-export function NexusLMPanel({ conversationKey, manifest, pipelineSnapshot, transcripts, onManifestChange, onOpenManuscript }: NexusLMPanelProps) {
+export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSnapshot, transcripts, onManifestChange, onCoverGenerated, onOpenManuscript }: NexusLMPanelProps) {
   const [messages, setMessages] = useState<Message[]>([initialMessage(manifest)]);
   const [activeConversationKey, setActiveConversationKey] = useState(conversationKey);
   const [chatHistory, setChatHistory] = useState<NexusLMChatSummary[]>([]);
@@ -1681,6 +1688,16 @@ export function NexusLMPanel({ conversationKey, manifest, pipelineSnapshot, tran
     const instruction = continuationTask && manuscript.outline
       ? outlineTaskInstruction(continuationTask, manuscript.outline)
       : displayInstruction;
+    const coverRequest = !options?.forceGeneral && isBookCoverRequest(instruction);
+    if (coverRequest && !manifest) {
+      setMessages((current) => [...current,
+        { role: "user", content: instruction },
+        { role: "assistant", content: "Load a completed manuscript before asking NexusLM to create its book cover." },
+      ]);
+      setInput("");
+      return;
+    }
+
     const automaticBookOutline = !continuationTask && transcripts.length > 0 && isBookCreationRequest(instruction);
     const requestedChapterNumber = Number(instruction.match(/\bchapter\s+(\d+)\b/i)?.[1]) || null;
     const rewriteTargetChapter = manuscript.outline && isChapterRewriteRequest(instruction)
@@ -1778,6 +1795,52 @@ export function NexusLMPanel({ conversationKey, manifest, pipelineSnapshot, tran
     setLoading(true);
 
     try {
+      if (coverRequest && manifest) {
+        const res = await fetch("/api/ebook/nexuslm/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: instruction,
+            mode: "cover",
+            persona: PERSONAS[persona].label,
+            agent,
+            writingStyle,
+            responseLength: requestResponseLength,
+            llmTemperature: nexusLMTemperature,
+            book: {
+              title: manifest.bookTitle,
+              subtitle: manifest.subtitle,
+              authorName: manifest.authorName,
+              chapters: manifest.chapters.map((chapter) => ({ number: chapter.number, title: chapter.title })),
+            },
+            manuscript: {
+              frontMatter: manifest.frontMatter,
+              chapters: manifest.chapters,
+              backMatter: manifest.backMatter ?? null,
+            },
+            transcripts,
+            history: compactHistory(nextMessages),
+          }),
+        });
+        const json: unknown = await res.json();
+        const parsed = z.object({
+          answer: z.string().min(1),
+          coverImageUrl: z.string().url(),
+          coverHtml: z.string().min(1).max(1_000_000),
+        }).safeParse(json);
+        if (!res.ok || !parsed.success) {
+          const error = z.object({ error: z.string() }).safeParse(json);
+          throw new Error(error.success ? error.data.error : `Cover generation failed (HTTP ${res.status}).`);
+        }
+        await onCoverGenerated(parsed.data.coverImageUrl, parsed.data.coverHtml);
+        setMessages((current) => [...current, {
+          role: "assistant",
+          content: parsed.data.answer,
+          coverImageUrl: parsed.data.coverImageUrl,
+        }]);
+        return;
+      }
+
       if (requestUsesBook && manifest && isAuditIntent(instruction)) {
         setAuditRepairStatuses({});
         const res = await fetch("/api/ebook/audit", {
@@ -2562,6 +2625,21 @@ export function NexusLMPanel({ conversationKey, manifest, pipelineSnapshot, tran
           style={{ WebkitOverflowScrolling: "touch" }}
         >
           <div className="mx-auto flex max-w-6xl flex-col gap-5">
+            {coverHtml && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-4 py-3">
+                <p className="text-sm text-slate-300">Editable HTML cover saved with this book.</p>
+                <button
+                  type="button"
+                  onClick={() => downloadBlob(
+                    new Blob([coverHtml], { type: "text/html;charset=utf-8" }),
+                    `${safeNexusLMFilename(manifest?.bookTitle || "book")}-cover.html`,
+                  )}
+                  className="min-h-12 rounded-lg border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-200"
+                >
+                  Download HTML
+                </button>
+              </div>
+            )}
             {messages.map((message, index) => (
               <div key={`${message.role}-${index}`} className={message.role === "user"
                 ? "max-w-[88%] self-end rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-4 py-3 text-sm leading-6 text-cyan-50"
@@ -2601,6 +2679,16 @@ export function NexusLMPanel({ conversationKey, manifest, pipelineSnapshot, tran
                 ) : message.role === "assistant" ? (
                   <>
                     {renderAssistantContent(message.content, message.format === "markdown", openGeneratedHtmlPreview)}
+                    {message.coverImageUrl && (
+                      <a href={message.coverImageUrl} target="_blank" rel="noreferrer" className="mt-4 block w-fit">
+                        <img
+                          src={message.coverImageUrl}
+                          alt={`${manifest?.bookTitle ?? "Generated book"} cover`}
+                          className="aspect-[2/3] w-40 rounded-lg border border-slate-700 object-cover shadow-xl sm:w-48"
+                        />
+                        <span className="mt-2 block text-xs text-cyan-200">Open full-size cover</span>
+                      </a>
+                    )}
                     {message.content.trim() && (
                       <div className="mt-3 flex flex-wrap justify-end gap-2">
                         <button
