@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect } from "react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 
 type NavItem = { id: string; label: string; href?: string };
@@ -11,7 +12,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: "library", label: "Library", href: "/ebook/library" },
   { id: "coding", label: "Code", href: "/coding" },
   { id: "translate", label: "Translate", href: "/translate" },
-  { id: "projects", label: "Projects" },
   { id: "sermon", label: "Sermon" },
 ];
 
@@ -56,17 +56,6 @@ function IconCoding() {
   );
 }
 
-/** Projects — saved workspace archive */
-function IconProjects() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="h-5 w-5">
-      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" strokeLinecap="round" strokeLinejoin="round" />
-      <line x1="12" y1="11" x2="12" y2="17" strokeLinecap="round" />
-      <line x1="9" y1="14" x2="15" y2="14" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 /** Translate — standalone translation pipeline */
 function IconTranslate() {
   return (
@@ -99,7 +88,6 @@ const NAV_ICONS: Record<string, () => React.JSX.Element> = {
   library: IconLibrary,
   coding: IconCoding,
   translate: IconTranslate,
-  projects: IconProjects,
   sermon: IconSermon,
 };
 
@@ -122,22 +110,10 @@ export function NexusNav({ active, onSelect }: NexusNavProps) {
   const pathname = usePathname();
   const router = useRouter();
 
-  const navigateTo = useCallback((href: string) => {
-    // Skip redundant pushes to avoid unnecessary route remounts.
-    if (href === "/translate" && pathname.startsWith("/translate")) return;
-    if (pathname === href) return;
-    if (href.startsWith("/coding") && pathname.startsWith("/coding")) return;
-    if (href === "/" && pathname === "/") return;
-    if (href === "/coding") {
-      window.location.assign(href);
-      return;
-    }
-    router.push(href);
-  }, [pathname, router]);
-
   useEffect(() => {
     router.prefetch("/");
     router.prefetch("/ebook?tab=pipeline");
+    router.prefetch("/ebook/library");
     router.prefetch("/translate");
   }, [router]);
 
@@ -174,7 +150,7 @@ export function NexusNav({ active, onSelect }: NexusNavProps) {
             const isActive = item.href
               ? pathname.startsWith(item.href)
               : isAcademyGroup
-                ? active !== "ebook" && active !== "sermon" && active !== "projects"
+                ? active !== "ebook" && active !== "sermon"
                         && active !== "translate" && active !== "coding" && active !== "library"
                 : active === item.id;
             const btnClass = [
@@ -192,10 +168,9 @@ export function NexusNav({ active, onSelect }: NexusNavProps) {
             const href = item.href;
             if (href) {
               return (
-                <button
+                <Link
                   key={item.id}
-                  type="button"
-                  onClick={() => navigateTo(href)}
+                  href={href}
                   aria-label={item.label}
                   aria-current={isActive ? "page" : undefined}
                   className={btnClass}
@@ -203,7 +178,7 @@ export function NexusNav({ active, onSelect }: NexusNavProps) {
                 >
                   {indicator}
                   <Icon />
-                </button>
+                </Link>
               );
             }
             return (
@@ -275,7 +250,7 @@ export function NexusNav({ active, onSelect }: NexusNavProps) {
           const isActive = item.href
             ? pathname.startsWith(item.href)
             : isAcademyGroup
-              ? active !== "ebook" && active !== "sermon" && active !== "projects"
+              ? active !== "ebook" && active !== "sermon"
                   && active !== "translate" && active !== "coding" && active !== "library"
               : active === item.id;
           const inner = (
@@ -294,17 +269,29 @@ export function NexusNav({ active, onSelect }: NexusNavProps) {
               />
             </>
           );
+          const className = "relative flex min-h-[52px] min-w-[48px] touch-manipulation flex-col items-center justify-center gap-0.5 px-1 pt-2 active:bg-slate-800/40";
+          if (item.href) {
+            return (
+              <Link
+                key={item.id}
+                href={item.href}
+                aria-label={item.label}
+                aria-current={isActive ? "page" : undefined}
+                className={className}
+                style={{ touchAction: "manipulation" }}
+              >
+                {inner}
+              </Link>
+            );
+          }
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                if (item.href) navigateTo(item.href);
-                else onSelect(item.id);
-              }}
+              onClick={() => onSelect(item.id)}
               aria-label={item.label}
               aria-current={isActive ? "page" : undefined}
-              className="relative flex min-h-[52px] min-w-[48px] touch-manipulation flex-col items-center justify-center gap-0.5 px-1 pt-2 active:bg-slate-800/40"
+              className={className}
               style={{ touchAction: "manipulation" }}
             >
               {inner}

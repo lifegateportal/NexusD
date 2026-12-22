@@ -94,6 +94,7 @@ export default function HomePage() {
   const [stage,       setStage]       = useState<PipelineStage>("idle");
   const [models,      setModels]      = useState<ModelState[]>(INITIAL_MODELS);
   const [activeNav,   setActiveNav]   = useState("overview");
+  const [projectsReturnNav, setProjectsReturnNav] = useState("overview");
 
   // Ebook pipeline state — lifted so the AI assistant can read and edit the book
   const [ebookManifest, setEbookManifest] = useState<EbookManifest | null>(null);
@@ -1035,6 +1036,15 @@ export default function HomePage() {
     setActiveNav(id);
   }, [router]);
 
+  const handleProjectsToggle = useCallback(() => {
+    if (activeNav === "projects") {
+      setActiveNav(projectsReturnNav);
+      return;
+    }
+    setProjectsReturnNav(activeNav);
+    setActiveNav("projects");
+  }, [activeNav, projectsReturnNav]);
+
   return (
     <div className="flex h-dvh max-h-dvh overflow-hidden bg-shell-950 bg-grid bg-radial-glow safe-area-frame">
       <NexusNav active={activeNav} onSelect={handleNavSelect} />
@@ -1047,6 +1057,8 @@ export default function HomePage() {
           productName={isSermonView ? "Nexus Sermon" : isBookView ? "Nexus Ebook" : "Nexus Academy"}
           onAssistant={() => setAssistantOpen((v) => !v)}
           assistantActive={assistantOpen}
+          onProjects={isAcademyWorkspace || isProjectsView ? handleProjectsToggle : undefined}
+          projectsActive={isProjectsView}
         />
         {isAcademyWorkspace && (
           <AcademyPipelineStepper
