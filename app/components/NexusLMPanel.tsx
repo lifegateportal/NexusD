@@ -225,7 +225,25 @@ function inferMode(instruction: string, selectedMode: Mode): Mode {
 }
 
 function isBookCoverRequest(instruction: string): boolean {
-  return /\b(?:create|generate|design|make|produce|draw|render)\b.{0,100}\b(?:book\s+)?cover\b|\b(?:book\s+)?cover\b.{0,100}\b(?:create|generate|design|make|produce|draw|render)\b/i.test(instruction);
+  return /\b(?:create|generate|design|make|produce|draw|render|edit|revise|redesign|refine|restyle|update|change|adjust|improve|modify|fix|polish|tweak)\b.{0,120}\b(?:book\s+)?cover\b|\b(?:book\s+)?cover\b.{0,120}\b(?:create|generate|design|make|produce|draw|render|edit|revise|redesign|refine|restyle|update|change|adjust|improve|modify|fix|polish|tweak)\b/i.test(instruction);
+}
+
+function isBookCoverEditRequest(instruction: string): boolean {
+  const editAction = /\b(?:edit|revise|redesign|refine|restyle|update|change|adjust|improve|modify|fix|polish|tweak)\b/i;
+  return editAction.test(instruction) && /\b(?:book\s+)?cover\b/i.test(instruction);
+}
+
+function isHtmlDocumentRequest(instruction: string): boolean {
+  if (isBookCoverRequest(instruction)) return true;
+  return /\b(?:html|webpage|web\s+page|website|landing\s+page)\b/i.test(instruction)
+    && /\b(?:create|generate|design|make|produce|write|build|edit|revise|modify|refine|return|print|code)\b/i.test(instruction);
+}
+
+function isSaveBookCoverRequest(instruction: string): boolean {
+  const action = /\b(?:save|use|set|apply|choose|select|replace)\b/i;
+  const target = /\b(?:this|that|above|previous|last|first|second|third|fourth|fifth|html|cover|design|option|version)\b/i;
+  const destination = /\b(?:as\s+(?:(?:the|my)\s+)?(?:saved\s+)?(?:book\s+)?cover|(?:saved|library|ebook|book)\s+cover)\b/i;
+  return action.test(instruction) && target.test(instruction) && destination.test(instruction);
 }
 
 function isAuditIntent(text: string): boolean {
@@ -687,6 +705,30 @@ function extractGeneratedHtml(content: string): string | null {
     if (looksLikeHtmlDocument(candidate)) return candidate;
   }
   return looksLikeHtmlDocument(content) ? content.trim() : null;
+}
+
+function findGeneratedBookCoverHtml(messages: Message[], instruction: string): string | null {
+  const covers: string[] = [];
+  let previousUserRequest = "";
+  for (const message of messages) {
+    if (message.role === "user") {
+      previousUserRequest = message.content;
+      continue;
+    }
+    if (message.role !== "assistant" || !isBookCoverRequest(previousUserRequest)) continue;
+    const html = extractGeneratedHtml(message.content);
+    if (html) covers.push(html);
+  }
+  if (covers.length === 0) return null;
+
+  const ordinalIndexes: Record<string, number> = {
+    first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2,
+    fourth: 3, "4th": 3, fifth: 4, "5th": 4,
+  };
+  const ordinal = instruction.match(/\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)\b/i)?.[1]?.toLowerCase();
+  const explicitNumber = instruction.match(/\b(?:cover|design|version|option)\s*#?\s*(\d+)\b/i)?.[1];
+  const index = ordinal ? ordinalIndexes[ordinal] : explicitNumber ? Number(explicitNumber) - 1 : covers.length - 1;
+  return Number.isInteger(index) && index >= 0 ? covers[index] ?? null : null;
 }
 
 function extractFencedContent(content: string, languages: string[]): string | null {
@@ -1510,6 +1552,7 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
     requestAttachments: ChatAttachment[],
     shouldProcessEntireDocument: boolean,
     requestResponseLength: NexusLMResponseLength,
+    preferHtml: boolean,
   ): Promise<void> {
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -1539,6 +1582,7 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
           agent,
           writingStyle,
           responseLength: requestResponseLength,
+          preferHtml,
           llmTemperature: nexusLMTemperature,
           processEntireDocument: shouldProcessEntireDocument,
           attachments: requestAttachments.map(({ name, content, kind, mimeType }) => ({ name, content, kind, mimeType })),
@@ -1689,7 +1733,25 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
     const instruction = continuationTask && manuscript.outline
       ? outlineTaskInstruction(continuationTask, manuscript.outline)
       : displayInstruction;
-    const coverRequest = !options?.forceGeneral && isBookCoverRequest(instruction);
+    const saveBookCoverRequest = isSaveBookCoverRequest(instruction);
+    const selectedCoverHtml = saveBookCoverRequest ? findGeneratedBookCoverHtml(messages, instruction) : null;
+    const coverRequest = !options?.forceGeneral && !saveBookCoverRequest && useBookContext && isBookCoverRequest(instruction);
+    if (saveBookCoverRequest && !manifest) {
+      setMessages((current) => [...current,
+        { role: "user", content: instruction },
+        { role: "assistant", content: "Load the target book's completed manuscript before saving an HTML cover to it." },
+      ]);
+      setInput("");
+      return;
+    }
+    if (saveBookCoverRequest && !selectedCoverHtml) {
+      setMessages((current) => [...current,
+        { role: "user", content: instruction },
+        { role: "assistant", content: "I couldn't find a generated HTML book cover in this conversation. Generate one here first, or specify which earlier cover to save." },
+      ]);
+      setInput("");
+      return;
+    }
     if (coverRequest && !manifest) {
       setMessages((current) => [...current,
         { role: "user", content: instruction },
@@ -1699,7 +1761,8 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
       return;
     }
 
-    const automaticBookOutline = !continuationTask && transcripts.length > 0 && isBookCreationRequest(instruction);
+    const automaticBookOutline = !continuationTask && !saveBookCoverRequest && !isBookCoverRequest(instruction)
+      && transcripts.length > 0 && isBookCreationRequest(instruction);
     const requestedChapterNumber = Number(instruction.match(/\bchapter\s+(\d+)\b/i)?.[1]) || null;
     const rewriteTargetChapter = manuscript.outline && isChapterRewriteRequest(instruction)
       ? requestedChapterNumber ?? pendingDraft?.number ?? manuscript.lastDraftedChapterNumber ?? null
@@ -1769,7 +1832,7 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
       ]);
       return;
     }
-    if (requestUsesBook && attachments.length > 0 && !options?.forceGeneral && !continuationTask && !options?.forceBook) {
+    if (requestUsesBook && attachments.length > 0 && !options?.forceGeneral && !continuationTask && !options?.forceBook && !saveBookCoverRequest) {
       setMessages((current) => [...current,
         { role: "user", content: displayInstruction },
         { role: "assistant", content: "These attached documents are ready for general chat. Switch Context to General to process them, or remove the attachments to continue with the book." },
@@ -1796,6 +1859,47 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
     setLoading(true);
 
     try {
+      if (saveBookCoverRequest && manifest && selectedCoverHtml) {
+        const res = await fetch("/api/ebook/nexuslm/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: instruction,
+            mode: "cover",
+            persona: PERSONAS[persona].label,
+            agent,
+            writingStyle,
+            responseLength: requestResponseLength,
+            llmTemperature: nexusLMTemperature,
+            book: {
+              title: manifest.bookTitle,
+              subtitle: manifest.subtitle,
+              authorName: manifest.authorName,
+              chapters: manifest.chapters.map((chapter) => ({ number: chapter.number, title: chapter.title })),
+            },
+            sourceCoverHtml: selectedCoverHtml,
+            transcripts: [],
+          }),
+        });
+        const json: unknown = await res.json();
+        const parsed = z.object({
+          answer: z.string().min(1),
+          coverImageUrl: z.string().url(),
+          coverHtml: z.string().min(1).max(1_000_000),
+        }).safeParse(json);
+        if (!res.ok || !parsed.success) {
+          const error = z.object({ error: z.string() }).safeParse(json);
+          throw new Error(error.success ? error.data.error : `Saving the selected cover failed (HTTP ${res.status}).`);
+        }
+        await onCoverGenerated(parsed.data.coverImageUrl, parsed.data.coverHtml);
+        setMessages((current) => [...current, {
+          role: "assistant",
+          content: parsed.data.answer,
+          coverImageUrl: parsed.data.coverImageUrl,
+        }]);
+        return;
+      }
+
       if (coverRequest && manifest) {
         const res = await fetch("/api/ebook/nexuslm/chat", {
           method: "POST",
@@ -1819,6 +1923,7 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
               chapters: manifest.chapters,
               backMatter: manifest.backMatter ?? null,
             },
+            ...(isBookCoverEditRequest(instruction) && coverHtml ? { previousCoverHtml: coverHtml } : {}),
             transcripts,
             history: compactHistory(nextMessages),
           }),
@@ -1869,7 +1974,7 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
         });
         setSources([]);
         setAttachmentError(null);
-        await streamGeneralResponse(instruction, generalMode, nextMessages, requestAttachmentsSnapshot, shouldProcessEntireDocument, requestResponseLength);
+        await streamGeneralResponse(instruction, generalMode, nextMessages, requestAttachmentsSnapshot, shouldProcessEntireDocument, requestResponseLength, isHtmlDocumentRequest(instruction));
         return;
       }
 

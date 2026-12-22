@@ -23,6 +23,7 @@ const RequestSchema = z.object({
   agent: NexusLMAgentSchema.default("NexusChat"),
   writingStyle: NexusLMWritingStyleSchema.default("book-prose"),
   responseLength: NexusLMResponseLengthSchema.default("default"),
+  preferHtml: z.boolean().default(false),
   voiceMode: z.boolean().default(false),
   llmTemperature: z.number().min(0).max(1).optional(),
   processEntireDocument: z.boolean().default(false),
@@ -327,6 +328,11 @@ ${attachmentContext.summaryUsed ? "The attached files were too long for direct i
 The requested presentation form is ${writingStyle.label}: ${writingStyle.instruction}
 ${voiceInstruction}
 ${modeInstruction(input.mode)}
+${input.preferHtml
+    ? `Return one complete, self-contained HTML document inside exactly one \`\`\`html fenced block. Do not put an explanation outside the HTML. ${/\b(?:book\s+)?cover\b/i.test(input.query)
+      ? "For this cover, use HTML and CSS only: do not use images, SVG, canvas, image URLs, or external assets. Make it a 2:3, 6in-by-9in front cover with the exact title, subtitle, and author supplied by the user."
+      : "Use inline CSS and preserve any requested content and layout."}`
+    : ""}
 ${EM_DASH_MINIMIZATION_RULES}
 Return useful reader-facing Markdown when it improves clarity. Preserve code blocks, tables, headings, and links supplied or requested by the user.`;
     const sourcePrompt = `RESPONSE LENGTH: ${responseLength.label}. ${responseLength.instruction}
