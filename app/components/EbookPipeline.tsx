@@ -42,8 +42,7 @@ import {
   EbookTranscriptImportSchema,
   SectionAssignmentSchema,
 } from "@/lib/schemas/ebook";
-import { LibraryVideoCatalogSchema, type LibraryVideo } from "@/lib/schemas/library-video";
-import { YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
+import { EbookTranscriptSourceCatalogSchema, YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
 import type { NexusLMBookOutline } from "@/lib/nexuslm-book-outline";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -2196,13 +2195,14 @@ export function EbookPipeline({
   const sourceTranscriptsRef = useRef<Array<{ label: string; text: string }>>([]);
   const sourceMapWriteRef = useRef(0);
   const sourceMapPersistenceQueueRef = useRef(Promise.resolve());
-  const [approvedVideos, setApprovedVideos] = useState<LibraryVideo[]>([]);
+  const [publishedVideos, setPublishedVideos] = useState<Array<{ videoId: string; title: string }>>([]);
+  const [booksOnlyVideos, setBooksOnlyVideos] = useState<Array<{ videoId: string; title: string }>>([]);
   const [approvedVideosLoading, setApprovedVideosLoading] = useState(false);
   const [approvedVideosError, setApprovedVideosError] = useState<string | null>(null);
-  const [selectedApprovedVideoId, setSelectedApprovedVideoId] = useState("");
+  const [selectedTranscriptVideo, setSelectedTranscriptVideo] = useState("");
   const [youtubeTranscriptUrl, setYoutubeTranscriptUrl] = useState("");
   const [transcriptSourceLoading, setTranscriptSourceLoading] = useState(false);
-  const [transcriptSourceType, setTranscriptSourceType] = useState<"approved-video" | "youtube-url" | null>(null);
+  const [transcriptSourceType, setTranscriptSourceType] = useState<"approved-video" | "books-only-video" | "youtube-url" | null>(null);
   const [transcriptSourceError, setTranscriptSourceError] = useState<string | null>(null);
   const [transcriptSourceNotice, setTranscriptSourceNotice] = useState<string | null>(null);
   const [selectedTranscriptSlot, setSelectedTranscriptSlot] = useState(0);
@@ -2231,26 +2231,32 @@ export function EbookPipeline({
     let active = true;
     setApprovedVideosLoading(true);
     setApprovedVideosError(null);
-    void fetch("/api/library/videos", { cache: "no-store" })
+    void fetch("/api/ebook/transcript-source", { cache: "no-store" })
       .then(async (response) => {
         const body: unknown = await response.json();
         if (!response.ok) {
           const parsedError = z.object({ error: z.string() }).safeParse(body);
-          throw new Error(parsedError.success ? parsedError.data.error : `Could not load approved videos (HTTP ${response.status}).`);
+          throw new Error(parsedError.success ? parsedError.data.error : `Could not load transcript sources (HTTP ${response.status}).`);
         }
-        const parsed = LibraryVideoCatalogSchema.safeParse(body);
-        if (!parsed.success) throw new Error("The approved video Library returned an invalid catalog.");
+        const parsed = EbookTranscriptSourceCatalogSchema.safeParse(body);
+        if (!parsed.success) throw new Error("The transcript source catalog is invalid.");
         if (!active) return;
-        setApprovedVideos(parsed.data.videos);
-        setSelectedApprovedVideoId((current) => (
-          parsed.data.videos.some((video) => video.videoId === current)
+        setPublishedVideos(parsed.data.publishedVideos);
+        setBooksOnlyVideos(parsed.data.booksOnlyVideos);
+        setSelectedTranscriptVideo((current) => (
+          parsed.data.publishedVideos.some((video) => `published:${video.videoId}` === current)
+            || parsed.data.booksOnlyVideos.some((video) => `books-only:${video.videoId}` === current)
             ? current
-            : parsed.data.videos[0]?.videoId ?? ""
+            : parsed.data.publishedVideos[0]
+              ? `published:${parsed.data.publishedVideos[0].videoId}`
+              : parsed.data.booksOnlyVideos[0]
+                ? `books-only:${parsed.data.booksOnlyVideos[0].videoId}`
+                : ""
         ));
       })
       .catch((loadError: unknown) => {
         if (active) {
-          setApprovedVideosError(loadError instanceof Error ? loadError.message : "Could not load approved videos.");
+          setApprovedVideosError(loadError instanceof Error ? loadError.message : "Could not load transcript sources.");
         }
       })
       .finally(() => {
@@ -3168,7 +3174,10 @@ export function EbookPipeline({
   ).length;
   const canStart = activeSlotCount >= 1 && stage === "idle" && pipelineRestoreReady;
 
-  async function importTranscriptSource(source: { source: "approved-video"; videoId: string } | { source: "youtube-url"; url: string }) {
+  async function importTranscriptSource(source:
+    | { source: "approved-video" | "books-only-video"; videoId: string }
+    | { source: "youtube-url"; url: string }
+  ) {
     if (transcriptSourceLoading || !pipelineRestoreReady) return;
     if (stage !== "idle") {
       setTranscriptSourceError("Add transcript sources while the pipeline is idle. Start a fresh or idle book project first.");
@@ -3199,8 +3208,10 @@ export function EbookPipeline({
 
       const slotLabel = `Slot-${transcriptImportSlot + 1}`;
       const sourceLabel = source.source === "approved-video"
-        ? approvedVideos.find((video) => video.videoId === source.videoId)?.title ?? `Approved video ${source.videoId}`
-        : `YouTube video ${parsed.data.videoId}`;
+        ? publishedVideos.find((video) => video.videoId === source.videoId)?.title ?? `Published sermon ${source.videoId}`
+        : source.source === "books-only-video"
+          ? booksOnlyVideos.find((video) => video.videoId === source.videoId)?.title ?? `Books-only video ${source.videoId}`
+          : `YouTube video ${parsed.data.videoId}`;
       const file = createTranscriptFile(sourceLabel, parsed.data.transcript);
       setTranscriptFiles((previous) => {
         const next = [...previous];
@@ -3219,9 +3230,9 @@ export function EbookPipeline({
         return next;
       });
       await persistSourceMapState(sectionAssignments, nextTranscripts);
-      addLog(`✓ ${sourceLabel} imported into ${slotLabel} — ${countWords(parsed.data.transcript).toLocaleString()} words`);
+      addLog(`✓ ${source.source === "books-only-video" ? "Books-only video " : ""}${sourceLabel} imported into ${slotLabel} — ${countWords(parsed.data.transcript).toLocaleString()} words`);
       setTranscriptSourceNotice(
-        `${sourceLabel} imported into Slot ${transcriptImportSlot + 1}. Save the project to keep this transcript with the named book.`,
+        `${source.source === "books-only-video" ? "Books-only transcript" : sourceLabel} imported into Slot ${transcriptImportSlot + 1}. Save the project to keep this transcript with the named book.`,
       );
       setSelectedTranscriptSlot(availableTranscriptSlots.find((slot) => slot !== transcriptImportSlot) ?? transcriptImportSlot);
     } catch (importError) {
@@ -5116,29 +5127,44 @@ export function EbookPipeline({
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
             <label className="block text-sm font-medium text-slate-300">
-              Approved Library video
+              Sermon video source
               <select
-                value={selectedApprovedVideoId}
-                onChange={(event) => setSelectedApprovedVideoId(event.target.value)}
-                disabled={approvedVideosLoading || transcriptSourceLoading || approvedVideos.length === 0 || stage !== "idle"}
+                value={selectedTranscriptVideo}
+                onChange={(event) => setSelectedTranscriptVideo(event.target.value)}
+                disabled={approvedVideosLoading || transcriptSourceLoading || (publishedVideos.length === 0 && booksOnlyVideos.length === 0) || stage !== "idle"}
                 className="mt-2 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-base text-white disabled:opacity-60"
               >
                 <option value="">
-                  {approvedVideosLoading ? "Loading approved videos…" : "Select an approved video"}
+                  {approvedVideosLoading ? "Loading sermon sources…" : "Select a sermon video"}
                 </option>
-                {approvedVideos.map((video) => (
-                  <option key={video.videoId} value={video.videoId}>{video.title}</option>
-                ))}
+                {publishedVideos.length > 0 && (
+                  <optgroup label="Published sermons — public order">
+                    {publishedVideos.map((video) => (
+                      <option key={video.videoId} value={`published:${video.videoId}`}>{video.title}</option>
+                    ))}
+                  </optgroup>
+                )}
+                {booksOnlyVideos.length > 0 && (
+                  <optgroup label="Books only — unpublished">
+                    {booksOnlyVideos.map((video) => (
+                      <option key={video.videoId} value={`books-only:${video.videoId}`}>{video.title}</option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
             <button
               type="button"
-              onClick={() => void importTranscriptSource({
-                source: "approved-video",
-                videoId: selectedApprovedVideoId,
-              })}
+              onClick={() => {
+                const [kind, videoId] = selectedTranscriptVideo.split(":", 2);
+                if (!videoId) return;
+                void importTranscriptSource({
+                  source: kind === "books-only" ? "books-only-video" : "approved-video",
+                  videoId,
+                });
+              }}
               disabled={
-                !selectedApprovedVideoId
+                !selectedTranscriptVideo
                 || transcriptImportSlot === null
                 || transcriptSourceLoading
                 || isRunning
@@ -5147,12 +5173,12 @@ export function EbookPipeline({
               }
               className="min-h-12 w-full rounded-xl border border-cyan-700 px-4 text-sm font-semibold text-cyan-100 disabled:opacity-50"
             >
-              {transcriptSourceType === "approved-video"
+              {transcriptSourceType === "approved-video" || transcriptSourceType === "books-only-video"
                 ? "Importing sermon transcript…"
                 : "Import sermon transcript"}
             </button>
-            {!approvedVideosLoading && !approvedVideosError && approvedVideos.length === 0 && (
-              <p className="text-xs text-amber-200">No approved videos with saved sermon boundaries are available.</p>
+            {!approvedVideosLoading && !approvedVideosError && publishedVideos.length === 0 && booksOnlyVideos.length === 0 && (
+              <p className="text-xs text-amber-200">No published sermons or unpublished videos with saved transcripts are available.</p>
             )}
             {approvedVideosError && (
               <p role="alert" className="text-xs text-rose-200">{approvedVideosError}</p>
