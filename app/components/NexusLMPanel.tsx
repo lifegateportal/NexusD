@@ -1,5 +1,6 @@
 "use client";
 
+import { z } from "zod";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BOOK_TEMPLATE_IDS, ChapterDraftSchema, EbookManifestSchema } from "@/lib/schemas/ebook";
 import type { EbookManifest } from "@/lib/schemas/ebook";
