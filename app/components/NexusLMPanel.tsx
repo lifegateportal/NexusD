@@ -239,11 +239,16 @@ function isHtmlDocumentRequest(instruction: string): boolean {
     && /\b(?:create|generate|design|make|produce|write|build|edit|revise|modify|refine|return|print|code)\b/i.test(instruction);
 }
 
-function isSaveBookCoverRequest(instruction: string): boolean {
-  const action = /\b(?:save|use|set|apply|choose|select|replace)\b/i;
-  const target = /\b(?:this|that|above|previous|last|first|second|third|fourth|fifth|html|cover|design|option|version)\b/i;
-  const destination = /\b(?:as\s+(?:(?:the|my)\s+)?(?:saved\s+)?(?:book\s+)?cover|(?:saved|library|ebook|book)\s+cover)\b/i;
-  return action.test(instruction) && target.test(instruction) && destination.test(instruction);
+function isSaveBookCoverRequest(instruction: string, hasGeneratedCoverHtml: boolean): boolean {
+  const action = /\b(?:save|store|use|set|apply|choose|select|keep|replace|put|take|pick|go\s+with|stick\s+with)\b/i;
+  const refersToCover = /\b(?:book\s+)?cover\b/i.test(instruction);
+  const refersToVersion = /\b(?:this|that|it|one|above|previous|last|first|second|third|fourth|fifth|edited|updated|revised|new|latest|selected|html)\b/i.test(instruction);
+  const explicitSave = /\b(?:save|store)\b/i.test(instruction);
+  return action.test(instruction) && (
+    explicitSave && refersToCover
+    || refersToCover && (hasGeneratedCoverHtml || refersToVersion)
+    || hasGeneratedCoverHtml && refersToVersion
+  );
 }
 
 function isAuditIntent(text: string): boolean {
@@ -709,17 +714,21 @@ function extractGeneratedHtml(content: string): string | null {
 
 function findGeneratedBookCoverHtml(messages: Message[], instruction: string): string | null {
   const covers: string[] = [];
+  const htmlArtifacts: string[] = [];
   let previousUserRequest = "";
   for (const message of messages) {
     if (message.role === "user") {
       previousUserRequest = message.content;
       continue;
     }
-    if (message.role !== "assistant" || !isBookCoverRequest(previousUserRequest)) continue;
+    if (message.role !== "assistant") continue;
     const html = extractGeneratedHtml(message.content);
-    if (html) covers.push(html);
+    if (!html) continue;
+    htmlArtifacts.push(html);
+    if (/\b(?:book\s+)?cover\b/i.test(previousUserRequest)) covers.push(html);
   }
-  if (covers.length === 0) return null;
+  const candidates = covers.length > 0 ? covers : htmlArtifacts;
+  if (candidates.length === 0) return null;
 
   const ordinalIndexes: Record<string, number> = {
     first: 0, "1st": 0, second: 1, "2nd": 1, third: 2, "3rd": 2,
@@ -727,8 +736,8 @@ function findGeneratedBookCoverHtml(messages: Message[], instruction: string): s
   };
   const ordinal = instruction.match(/\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th)\b/i)?.[1]?.toLowerCase();
   const explicitNumber = instruction.match(/\b(?:cover|design|version|option)\s*#?\s*(\d+)\b/i)?.[1];
-  const index = ordinal ? ordinalIndexes[ordinal] : explicitNumber ? Number(explicitNumber) - 1 : covers.length - 1;
-  return Number.isInteger(index) && index >= 0 ? covers[index] ?? null : null;
+  const index = ordinal ? ordinalIndexes[ordinal] : explicitNumber ? Number(explicitNumber) - 1 : candidates.length - 1;
+  return Number.isInteger(index) && index >= 0 ? candidates[index] ?? null : null;
 }
 
 function extractFencedContent(content: string, languages: string[]): string | null {
@@ -1733,8 +1742,11 @@ export function NexusLMPanel({ conversationKey, manifest, coverHtml, pipelineSna
     const instruction = continuationTask && manuscript.outline
       ? outlineTaskInstruction(continuationTask, manuscript.outline)
       : displayInstruction;
-    const saveBookCoverRequest = isSaveBookCoverRequest(instruction);
-    const selectedCoverHtml = saveBookCoverRequest ? findGeneratedBookCoverHtml(messages, instruction) : null;
+    const coverSelectionAction = /\b(?:save|store|use|set|apply|choose|select|keep|replace|put|take|pick|go\s+with|stick\s+with)\b/i.test(instruction);
+    const selectedCoverHtml = coverSelectionAction
+      ? extractGeneratedHtml(instruction) ?? findGeneratedBookCoverHtml(messages, instruction)
+      : null;
+    const saveBookCoverRequest = isSaveBookCoverRequest(instruction, selectedCoverHtml !== null);
     const coverRequest = !options?.forceGeneral && !saveBookCoverRequest && useBookContext && isBookCoverRequest(instruction);
     if (saveBookCoverRequest && !manifest) {
       setMessages((current) => [...current,
