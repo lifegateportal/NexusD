@@ -17,6 +17,8 @@ NexusLM manuscript edits now use a **preview → approve → undo** workflow:
 - Use **Undo** to restore the previous approved manuscript
 - Open **NexusLM change history** to review the assistant's saved edit timeline
 
+When editing a chapter, NexusLM compares the manuscript with every loaded transcript slot. It receives complete slot text when the combined transcripts fit the context budget; for larger sets, it receives relevant and distributed passages from every slot and can make only transcript-supported corrections.
+
 The approval request uses optimistic version locking. If another tab changes the book while a proposal is open, the proposal is rejected and a fresh preview is required.
 
 The previous manifest is saved in the current browser's ebook workspace storage, while the applied summary remains in the manifest's rolling `changeLog`. Manual manuscript saves and pipeline checkpoints continue to use the existing project persistence flow.
