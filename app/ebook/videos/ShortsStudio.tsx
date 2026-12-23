@@ -42,7 +42,10 @@ import {
   getTranscriptWords,
 } from "@/lib/short-transcript-edits";
 import { createShortSlug, createUploadedShortProject } from "@/lib/short-video-utils";
-import { DirectorVideoCatalogSchema } from "@/lib/schemas/library-video";
+import {
+  DirectorVideoCatalogSchema,
+  filterSermonSegments,
+} from "@/lib/schemas/library-video";
 import {
   ShortImageLibrarySchema,
   type ShortImageAsset,
@@ -232,9 +235,31 @@ function getFramePosition(slot: ShortFrameSlot, timeSeconds: number): ShortCropK
 }
 
 function filterCaptions(video: Video | undefined, startSeconds: number, endSeconds: number) {
-  return (video?.segments ?? []).filter(
+  return (video ? filterSermonSegments(video.segments, video) : []).filter(
     (segment) => segment.endSeconds > startSeconds && segment.startSeconds < endSeconds,
   );
+}
+
+function filterSuggestionsToSermonBounds(suggestions: Suggestion[], video?: Video): Suggestion[] {
+  if (!video) return suggestions;
+  return suggestions.filter((suggestion) => (
+    (video.sermonStartSeconds === undefined || suggestion.startSeconds >= video.sermonStartSeconds)
+    && (video.sermonEndSeconds === undefined || suggestion.endSeconds <= video.sermonEndSeconds)
+  ));
+}
+
+function getTranscriptBounds(
+  segments: Video["segments"],
+  video?: Video,
+): { start: number; end: number } | null {
+  if (segments.length === 0) return null;
+  return {
+    start: video?.sermonStartSeconds ?? segments[0].startSeconds,
+    end: Math.min(
+      video?.sermonEndSeconds ?? Number.POSITIVE_INFINITY,
+      segments[segments.length - 1].endSeconds,
+    ),
+  };
 }
 
 function resizeFrameSlots(
@@ -399,6 +424,10 @@ export default function ShortsStudio() {
     () => videos.find((video) => video.videoId === (project?.sourceVideoId ?? selectedVideoId)),
     [project?.sourceVideoId, selectedVideoId, videos],
   );
+  const selectedVideoSegments = useMemo(
+    () => selectedVideo ? filterSermonSegments(selectedVideo.segments, selectedVideo) : [],
+    [selectedVideo],
+  );
   const visibleShorts = useMemo(() => {
     const query = shortSearch.trim().toLowerCase();
     const filtered = shorts.filter((short) =>
@@ -428,15 +457,12 @@ export default function ShortsStudio() {
   const captureSourceKey = project
     ? `${project.slug}:${project.source.type === "youtube" ? project.source.videoId : "upload"}`
     : "";
-  const sourceSegments = project?.sourceTranscript ?? selectedVideo?.segments ?? [];
+  const sourceSegments = project?.sourceTranscript
+    ?? (project?.source.type === "upload" ? [] : selectedVideoSegments);
+  const sourceTranscriptVideo = project?.source.type === "upload" ? undefined : selectedVideo;
   const sourceVideoBounds = project?.sourceDurationSeconds
     ? { start: 0, end: project.sourceDurationSeconds }
-    : sourceSegments.length
-    ? {
-      start: sourceSegments[0].startSeconds,
-      end: sourceSegments[sourceSegments.length - 1].endSeconds,
-    }
-    : null;
+    : getTranscriptBounds(sourceSegments, sourceTranscriptVideo);
   const displayedRange = {
     startSeconds: rangeDraft?.startSeconds ?? project?.startSeconds ?? 0,
     endSeconds: rangeDraft?.endSeconds ?? project?.endSeconds ?? 0,
@@ -553,15 +579,17 @@ export default function ShortsStudio() {
         throw new Error("Nexus Director returned invalid saved clip suggestions.");
       }
       const savedGeneration = generated.data;
+      const savedVideo = savedGeneration?.videoId
+        ? videoCatalog.data.videos.find((video) => video.videoId === savedGeneration.videoId)
+        : undefined;
       if (
         active
         && savedGeneration
-        && savedGeneration.videoId
-        && videoCatalog.data.videos.some((video) => video.videoId === savedGeneration.videoId)
+        && savedVideo
       ) {
-        setSelectedVideoId(savedGeneration.videoId);
-        setSuggestions(savedGeneration.suggestions);
-        setSuggestionsVideoId(savedGeneration.videoId);
+        setSelectedVideoId(savedVideo.videoId);
+        setSuggestions(filterSuggestionsToSermonBounds(savedGeneration.suggestions, savedVideo));
+        setSuggestionsVideoId(savedVideo.videoId);
         setSuggestionsSourceSlug("");
         setSuggestedBoundaries({
           videoStartSeconds: savedGeneration.videoStartSeconds,
@@ -588,7 +616,10 @@ export default function ShortsStudio() {
         if (!parsed.success) throw new Error("Nexus Director returned invalid saved clip suggestions.");
         if (!active) return;
         const generation = parsed.data;
-        setSuggestions(generation?.suggestions ?? []);
+        const video = videos.find((item) => item.videoId === selectedVideoId);
+        setSuggestions(generation
+          ? filterSuggestionsToSermonBounds(generation.suggestions, video)
+          : []);
         setSuggestionsVideoId(generation?.videoId ?? "");
         setSuggestionsSourceSlug("");
         setSuggestedBoundaries(generation ? {
@@ -602,7 +633,7 @@ export default function ShortsStudio() {
         if (active) setError(loadError instanceof Error ? loadError.message : "Could not load saved clip suggestions.");
       });
     return () => { active = false; };
-  }, [selectedVideoId]);
+  }, [selectedVideoId, videos]);
 
   useEffect(() => {
     let active = true;
@@ -2095,6 +2126,12 @@ export default function ShortsStudio() {
   }
 
   function makeProject(video: Video, startSeconds: number, endSeconds: number, title: string): ShortProject {
+    if (
+      (video.sermonStartSeconds !== undefined && startSeconds < video.sermonStartSeconds)
+      || (video.sermonEndSeconds !== undefined && endSeconds > video.sermonEndSeconds)
+    ) {
+      throw new Error("Keep the short inside the source video's saved sermon boundaries.");
+    }
     const projectSlug = `${createShortSlug(video.title)}-${video.videoId.slice(0, 5).toLocaleLowerCase()}-${Date.now().toString(36)}`;
     return ShortProjectSchema.parse({
       slug: projectSlug,
@@ -2129,13 +2166,14 @@ export default function ShortsStudio() {
 
   function createProject() {
     const video = videos.find((item) => item.videoId === selectedVideoId);
-    if (!video || video.segments.length === 0) {
-      setError("Choose a video with a saved timestamped transcript first.");
+    const segments = video ? filterSermonSegments(video.segments, video) : [];
+    if (!video || segments.length === 0) {
+      setError("No complete transcript lines fall inside this video's saved sermon boundaries.");
       return;
     }
-    const startSeconds = video.sermonStartSeconds ?? video.segments[0].startSeconds;
+    const startSeconds = video.sermonStartSeconds ?? segments[0].startSeconds;
     const endSeconds = Math.min(
-      video.segments[video.segments.length - 1].endSeconds,
+      segments[segments.length - 1].endSeconds,
       startSeconds + 60,
       video.sermonEndSeconds ?? Number.POSITIVE_INFINITY,
     );
@@ -2290,15 +2328,12 @@ export default function ShortsStudio() {
       setError("Enter a valid start and end time; the end must be after the start.");
       return;
     }
-    const activeTranscript = activeProject.sourceTranscript ?? selectedVideo?.segments ?? [];
+    const activeVideo = activeProject.source.type === "youtube" ? selectedVideo : undefined;
+    const activeTranscript = activeProject.sourceTranscript
+      ?? (activeVideo ? filterSermonSegments(activeVideo.segments, activeVideo) : []);
     const activeBounds = activeProject.sourceDurationSeconds
       ? { start: 0, end: activeProject.sourceDurationSeconds }
-      : activeTranscript.length
-        ? {
-          start: activeTranscript[0].startSeconds,
-          end: activeTranscript[activeTranscript.length - 1].endSeconds,
-        }
-        : sourceVideoBounds;
+      : getTranscriptBounds(activeTranscript, activeVideo) ?? sourceVideoBounds;
     if (activeBounds && (startSeconds < activeBounds.start || endSeconds > activeBounds.end)) {
       setError("Keep the short inside the available transcript/video time range.");
       return;
@@ -2329,7 +2364,7 @@ export default function ShortsStudio() {
         ? [{ ...track, startSeconds: trackStart, endSeconds: trackEnd }]
         : [];
     });
-    const captions = (activeProject.sourceTranscript ?? selectedVideo?.segments ?? [])
+    const captions = activeTranscript
       .filter((segment) => segment.endSeconds > startSeconds && segment.startSeconds < endSeconds)
       .slice(0, 5000);
     const transcriptCuts = activeProject.transcriptCuts.flatMap((cut) => {
@@ -2479,9 +2514,12 @@ export default function ShortsStudio() {
       ? project
       : null;
     const video = uploadProject ? undefined : selectedVideo;
-    const segments = uploadProject?.sourceTranscript ?? video?.segments;
+    const segments = uploadProject?.sourceTranscript
+      ?? (video ? filterSermonSegments(video.segments, video) : undefined);
     if (!segments?.length) {
-      setError("Choose a video or uploaded short with a timestamped transcript first.");
+      setError(video?.segments.length
+        ? "No complete transcript lines fall inside this video's saved sermon boundaries."
+        : "Choose a video or uploaded short with a timestamped transcript first.");
       return;
     }
     setBusy(true);
@@ -3097,7 +3135,7 @@ export default function ShortsStudio() {
 
       <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-6">
         <label className="block text-sm font-medium text-slate-300">
-          Select a saved transcript
+          Select a saved sermon transcript
           <select
             value={selectedVideoId}
             onChange={(event) => {
@@ -3115,13 +3153,32 @@ export default function ShortsStudio() {
             className="mt-2 min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-base text-white focus:border-cyan-400 focus:outline-none"
           >
             <option value="">Choose a video…</option>
-            {videos.filter((video) => video.segments.length > 0).map((video) => (
-              <option key={video.videoId} value={video.videoId}>{video.title}</option>
-            ))}
+            {videos.some((video) =>
+              video.contentType === "sermon" && video.status === "published" && video.segments.length > 0,
+            ) && (
+              <optgroup label="Published sermons">
+                {videos.filter((video) =>
+                  video.contentType === "sermon" && video.status === "published" && video.segments.length > 0,
+                ).map((video) => (
+                  <option key={video.videoId} value={video.videoId}>{video.title}</option>
+                ))}
+              </optgroup>
+            )}
+            {videos.some((video) =>
+              video.contentType === "sermon" && video.status !== "published" && video.segments.length > 0,
+            ) && (
+              <optgroup label="Books-only sermons">
+                {videos.filter((video) =>
+                  video.contentType === "sermon" && video.status !== "published" && video.segments.length > 0,
+                ).map((video) => (
+                  <option key={video.videoId} value={video.videoId}>{video.title}</option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
         <p className="text-sm leading-relaxed text-slate-400">
-          Find AI moments analyzes the transcript and saves up to 12 choices on the server, so they remain available after a refresh. Start manual draft creates a basic 60-second draft without AI.
+          Published sermons and private books-only sermons with saved transcripts are available here. Saved sermon boundaries limit imported captions, AI suggestions, and clip ranges.
         </p>
         <div className="flex flex-wrap gap-3">
           <button
@@ -3129,7 +3186,7 @@ export default function ShortsStudio() {
             onClick={addAiSuggestions}
             disabled={busy || !(project?.source.type === "upload"
               ? project.sourceTranscript?.length
-              : selectedVideo?.segments.length)}
+              : selectedVideoSegments.length)}
             className="min-h-12 rounded-xl bg-violet-500 px-5 text-sm font-bold text-white disabled:opacity-50"
           >
             {busy ? "Finding AI moments…" : "Find AI moments"}
@@ -5198,7 +5255,7 @@ export default function ShortsStudio() {
                     {shorts.some((short) => short.slug === project.slug) ? "Delete draft" : "Discard draft"}
                   </button>
                 )}
-                <button type="button" onClick={addAiSuggestions} disabled={busy || !(project.source.type === "upload" ? project.sourceTranscript?.length : selectedVideo?.segments.length)} className="min-h-12 rounded-xl border border-violet-800 px-4 text-sm font-semibold text-violet-200 disabled:opacity-50">
+                <button type="button" onClick={addAiSuggestions} disabled={busy || !(project.source.type === "upload" ? project.sourceTranscript?.length : selectedVideoSegments.length)} className="min-h-12 rounded-xl border border-violet-800 px-4 text-sm font-semibold text-violet-200 disabled:opacity-50">
                   {busy ? "Working…" : "Suggest moments with AI"}
                 </button>
                 {project.status === "published" && (

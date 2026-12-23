@@ -8,6 +8,7 @@ import {
   DirectorVideoCatalogSchema,
   LibraryVideoCatalogSchema,
   LibraryVideoRecordSchema,
+  filterSermonSegments,
   isSermonClip,
 } from "@/lib/schemas/library-video";
 import {
@@ -97,14 +98,22 @@ async function fetchBooksOnlyVideo(videoId: string) {
     throw new TranscriptSourceError("This books-only video does not have a saved transcript.", 404);
   }
 
-  const transcript = video.segments.map((segment) => segment.text).join(" ");
+  const segments = filterSermonSegments(video.segments, video);
+  if (segments.length === 0) {
+    throw new TranscriptSourceError(
+      "No complete caption lines fall inside the saved sermon boundaries. Adjust the boundaries or use a transcript source with finer timestamps.",
+      422,
+    );
+  }
+
+  const transcript = segments.map((segment) => segment.text).join(" ");
   if (transcript.length > MAX_TRANSCRIPT_CHARACTERS) {
     throw new TranscriptSourceError("The sermon transcript exceeds the 1,000,000-character limit.", 422);
   }
   const result = YoutubeTranscriptResponseSchema.safeParse({
     videoId,
     transcript,
-    segments: video.segments,
+    segments,
   });
   if (!result.success) {
     throw new TranscriptSourceError("The books-only transcript could not be used by the book pipeline.", 502);
@@ -143,13 +152,7 @@ async function fetchApprovedVideo(videoId: string) {
   if (sermonStart === undefined || sermonEnd === undefined || sermonEnd <= sermonStart) {
     throw new TranscriptSourceError("The approved video is missing valid sermon boundaries.", 502);
   }
-  const segments = record.data.segments
-    .filter((segment) => (
-      segment.startSeconds >= sermonStart
-      && segment.endSeconds <= sermonEnd
-      && segment.endSeconds > segment.startSeconds
-    ))
-    .sort((first, second) => first.startSeconds - second.startSeconds);
+  const segments = filterSermonSegments(record.data.segments, record.data);
   if (segments.length === 0) {
     throw new TranscriptSourceError(
       "No complete caption lines fall inside the saved sermon boundaries. Adjust the boundaries or use a transcript source with finer timestamps.",

@@ -79,6 +79,19 @@ export type LibraryVideoSegment = z.infer<typeof LibraryVideoSegmentSchema>;
 export type LibraryVideoRecord = z.infer<typeof LibraryVideoRecordSchema>;
 export type DirectorVideo = z.infer<typeof DirectorVideoSchema>;
 
+export function filterSermonSegments(
+  segments: LibraryVideoSegment[],
+  video: Pick<LibraryVideo, "sermonStartSeconds" | "sermonEndSeconds">,
+): LibraryVideoSegment[] {
+  return segments
+    .filter((segment) => (
+      segment.endSeconds > segment.startSeconds
+      && (video.sermonStartSeconds === undefined || segment.startSeconds >= video.sermonStartSeconds)
+      && (video.sermonEndSeconds === undefined || segment.endSeconds <= video.sermonEndSeconds)
+    ))
+    .sort((first, second) => first.startSeconds - second.startSeconds);
+}
+
 export function isSermonClip(
   video: Pick<LibraryVideo, "contentType" | "sermonStartSeconds" | "sermonEndSeconds">,
 ): boolean {
