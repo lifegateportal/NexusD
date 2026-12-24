@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback, useId, useEffect, type ChangeEvent } from "react";
-import { z } from "zod";
+import { z, ZodError } from "zod";
 import { ProseEditor, ProseToolbarProvider, SharedProseToolbar } from "./ProseEditor";
 import { EbookProgressRing } from "@/app/components/EbookProgressRing";
 import { VoiceStudio } from "@/app/components/VoiceStudio";
@@ -44,6 +44,7 @@ import {
 } from "@/lib/schemas/ebook";
 import { EbookTranscriptSourceCatalogSchema, YoutubeTranscriptResponseSchema } from "@/lib/schemas/youtube-transcript";
 import type { NexusLMBookOutline } from "@/lib/nexuslm-book-outline";
+import { parseDocxManuscript, parsePlainTextManuscript } from "@/lib/ebook-manuscript";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -83,7 +84,11 @@ const STAGE_ORDER: PipelineStage[] = [
   "assigning", "writing", "polishing", "frontmatter", "exporting", "complete",
 ];
 const SimpleDirectResponseLengthSchema = z.enum(["default", "longer"]);
+const ManuscriptImportModeSchema = z.enum(["replace", "append"]);
+const ManuscriptImportScopeSchema = z.enum(["book", "chapter"]);
 type SimpleDirectResponseLength = z.infer<typeof SimpleDirectResponseLengthSchema>;
+type ManuscriptImportMode = z.infer<typeof ManuscriptImportModeSchema>;
+type ManuscriptImportScope = z.infer<typeof ManuscriptImportScopeSchema>;
 type SignalFilterState = "idle" | "applied" | "skipped";
 type QualityReport = { score: number; pass: boolean; issues: { severity: "warn" | "error"; message: string }[] };
 type ReviewTab = "manuscript" | "source-map" | "audio-sources";
@@ -189,6 +194,111 @@ async function streamSection(
 
 function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function formatManuscriptImportError(error: unknown): string {
+  if (error instanceof ZodError) {
+    const issue = error.issues[0];
+    if (!issue) return "The manuscript structure could not be validated.";
+    const path = issue.path.length ? ` (${issue.path.map(String).join(".")})` : "";
+    if (issue.code === "too_big" && issue.maximum === 2_000_000) {
+      return "This manuscript exceeds the 2,000,000-character import limit.";
+    }
+    return `Manuscript structure validation failed${path}: ${issue.message}`;
+  }
+  return error instanceof Error ? error.message : "Could not import this manuscript.";
+}
+
+function mergeImportedText(existing: string, incoming: string): string {
+  if (!incoming.trim() || existing.trim() === incoming.trim()) return existing;
+  return existing.trim() ? `${existing.trim()}\n\n${incoming.trim()}` : incoming.trim();
+}
+
+function mergeUniqueItems(items: string[]): string[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = item.trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function mergeAdditionalSections(
+  existing: Array<{ title: string; content: string }> = [],
+  incoming: Array<{ title: string; content: string }> = [],
+): Array<{ title: string; content: string }> {
+  const merged = new Map<string, { title: string; content: string }>();
+  for (const section of [...existing, ...incoming]) {
+    const key = section.title.trim().toLowerCase();
+    const previous = merged.get(key);
+    merged.set(key, previous
+      ? { title: previous.title, content: mergeImportedText(previous.content, section.content) }
+      : section);
+  }
+  return [...merged.values()];
+}
+
+function mergeImportedFrontMatter(existing: FrontBackMatter, incoming: FrontBackMatter): FrontBackMatter {
+  const aboutAuthor = mergeImportedText(existing.aboutAuthor ?? "", incoming.aboutAuthor ?? "");
+  return {
+    preface: mergeImportedText(existing.preface, incoming.preface),
+    introduction: mergeImportedText(existing.introduction, incoming.introduction),
+    conclusion: mergeImportedText(existing.conclusion, incoming.conclusion),
+    aboutAuthor: aboutAuthor || null,
+    resourcesList: mergeUniqueItems([...existing.resourcesList, ...incoming.resourcesList]),
+    scriptureIndex: mergeUniqueItems([...existing.scriptureIndex, ...incoming.scriptureIndex]),
+    additionalSections: mergeAdditionalSections(existing.additionalSections, incoming.additionalSections),
+  };
+}
+
+function mergeImportedBackMatter(existing: BackMatter | null | undefined, incoming: BackMatter): BackMatter | null {
+  const current = existing ?? {
+    scriptureIndex: [],
+    glossary: [],
+    readingGroupGuide: [],
+    recommendedResources: [],
+    additionalSections: [],
+  };
+  const scriptureIndex = new Map<string, BackMatter["scriptureIndex"][number]>();
+  for (const entry of [...current.scriptureIndex, ...incoming.scriptureIndex]) {
+    const key = `${entry.reference.toLowerCase()}|${entry.translation.toLowerCase()}`;
+    const previous = scriptureIndex.get(key);
+    scriptureIndex.set(key, {
+      ...entry,
+      chapters: [...new Set([...(previous?.chapters ?? []), ...entry.chapters])].sort((a, b) => a - b),
+    });
+  }
+  const glossary = new Map<string, BackMatter["glossary"][number]>();
+  for (const entry of [...current.glossary, ...incoming.glossary]) {
+    const key = entry.term.trim().toLowerCase();
+    if (!glossary.has(key)) glossary.set(key, entry);
+  }
+  const guide = new Map<number, BackMatter["readingGroupGuide"][number]>();
+  for (const entry of [...current.readingGroupGuide, ...incoming.readingGroupGuide]) {
+    const previous = guide.get(entry.chapterNumber);
+    guide.set(entry.chapterNumber, previous
+      ? {
+        ...previous,
+        chapterTitle: previous.chapterTitle || entry.chapterTitle,
+        questions: mergeUniqueItems([...previous.questions, ...entry.questions]),
+      }
+      : entry);
+  }
+  const merged: BackMatter = {
+    scriptureIndex: [...scriptureIndex.values()],
+    glossary: [...glossary.values()],
+    readingGroupGuide: [...guide.values()],
+    recommendedResources: mergeUniqueItems([...current.recommendedResources, ...incoming.recommendedResources]),
+    additionalSections: mergeAdditionalSections(current.additionalSections, incoming.additionalSections),
+  };
+  return merged.scriptureIndex.length
+    || merged.glossary.length
+    || merged.readingGroupGuide.length
+    || merged.recommendedResources.length
+    || (merged.additionalSections?.length ?? 0) > 0
+    ? merged
+    : null;
 }
 
 function emptyVoiceDNA(): VoiceDNA {
@@ -2171,6 +2281,12 @@ export function EbookPipeline({
   const [exportingBook, setExportingBook] = useState(false);
   const [regeneratingBackMatter, setRegeneratingBackMatter] = useState(false);
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
+  const [manuscriptText, setManuscriptText] = useState("");
+  const [manuscriptFile, setManuscriptFile] = useState<File | null>(null);
+  const [manuscriptImportError, setManuscriptImportError] = useState<string | null>(null);
+  const [manuscriptImporting, setManuscriptImporting] = useState(false);
+  const [manuscriptImportMode, setManuscriptImportMode] = useState<ManuscriptImportMode>("replace");
+  const [manuscriptImportScope, setManuscriptImportScope] = useState<ManuscriptImportScope>("book");
   const [printSpec, setPrintSpec] = useState<PrintSpecType>({
     trimSize: "6x9",
     runningHeaders: true,
@@ -2208,6 +2324,7 @@ export function EbookPipeline({
   const [selectedTranscriptSlot, setSelectedTranscriptSlot] = useState(0);
   const [audioSourceStatuses, setAudioSourceStatuses] = useState<Array<"idle" | "transcribing" | "complete" | "error" | "regenerating">>(["idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle", "idle"]);
   const sourceMapImportRef = useRef<HTMLInputElement | null>(null);
+  const manuscriptFileInputRef = useRef<HTMLInputElement | null>(null);
   const jobIdRef = useRef<string>(newJobId());
   const processedTranscriptImportIdsRef = useRef<Set<string>>(new Set());
   const processingTranscriptImportsRef = useRef(false);
@@ -2303,6 +2420,12 @@ export function EbookPipeline({
     setShowSaveBar(false);
     setSaveName("");
     setSavedConfirm(false);
+    setManuscriptText("");
+    setManuscriptFile(null);
+    setManuscriptImportError(null);
+    setManuscriptImportMode("replace");
+    setManuscriptImportScope("book");
+    if (manuscriptFileInputRef.current) manuscriptFileInputRef.current.value = "";
     savedJobRef.current = null;
     jobIdRef.current = newJobId();
     processedTranscriptImportIdsRef.current.clear();
@@ -2328,7 +2451,17 @@ export function EbookPipeline({
       + countWords(manifest.frontMatter.introduction ?? "")
       + countWords(manifest.frontMatter.conclusion ?? "")
       + countWords(manifest.frontMatter.aboutAuthor ?? "")
-      + countWords((manifest.frontMatter.resourcesList ?? []).join(" "));
+      + countWords((manifest.frontMatter.resourcesList ?? []).join(" "))
+      + countWords((manifest.frontMatter.scriptureIndex ?? []).join(" "))
+      + countWords((manifest.frontMatter.additionalSections ?? []).map((section) => section.content).join(" "));
+
+    const backMatterWords = manifest.backMatter ? countWords([
+      ...(manifest.backMatter.scriptureIndex ?? []).map((entry) => `${entry.reference} ${entry.translation}`),
+      ...(manifest.backMatter.glossary ?? []).flatMap((entry) => [entry.term, entry.definition, entry.firstAppearance]),
+      ...(manifest.backMatter.readingGroupGuide ?? []).flatMap((entry) => [entry.chapterTitle, ...entry.questions]),
+      ...(manifest.backMatter.recommendedResources ?? []),
+      ...(manifest.backMatter.additionalSections ?? []).map((section) => section.content),
+    ].join(" ")) : 0;
 
     const chapterWords = manifest.chapters.reduce((sum, chapter) => {
       const chapterText = [
@@ -2343,7 +2476,7 @@ export function EbookPipeline({
 
     return {
       ...manifest,
-      totalWordCount: frontMatterWords + chapterWords,
+      totalWordCount: frontMatterWords + chapterWords + backMatterWords,
     };
   }, []);
 
@@ -2355,6 +2488,160 @@ export function EbookPipeline({
     setExportUrls(null);
     onManifestReady?.(normalized);
   }, [onManifestReady, recalculateManifestTotal]);
+
+  const importExistingManuscript = useCallback(async () => {
+    if ((stage !== "idle" && stage !== "complete" && stage !== "failed") || manuscriptImporting) return;
+    if (!manuscriptFile && !manuscriptText.trim()) {
+      setManuscriptImportError("Choose a Word document or paste manuscript text first.");
+      return;
+    }
+    const appendToCurrentBook = Boolean(completedManifest && manuscriptImportMode === "append");
+    if (completedManifest && !appendToCurrentBook && !window.confirm("Replace the current manuscript with this imported manuscript?")) return;
+
+    setManuscriptImporting(true);
+    setManuscriptImportError(null);
+    try {
+      const imported = manuscriptFile
+        ? await parseDocxManuscript(manuscriptFile, { singleChapter: manuscriptImportScope === "chapter" })
+        : parsePlainTextManuscript(
+          manuscriptText,
+          "Imported Manuscript",
+          { singleChapter: manuscriptImportScope === "chapter" },
+        );
+      const currentChapterNumbers = new Set((completedManifest?.chapters ?? []).map((chapter) => chapter.number));
+      const importedNumbers = imported.chapters.map((chapter) => chapter.number);
+      const needsRenumbering = appendToCurrentBook && (
+        importedNumbers.some((number) => currentChapterNumbers.has(number))
+        || new Set(importedNumbers).size !== importedNumbers.length
+      );
+      const nextChapterNumber = Math.max(0, ...currentChapterNumbers);
+      const chaptersToImport = imported.chapters.map((chapter, index) => ({
+        ...chapter,
+        number: needsRenumbering ? nextChapterNumber + index + 1 : chapter.number,
+      }));
+      const importedChapterNumbers = new Map<number, number>();
+      imported.chapters.forEach((chapter, index) => {
+        importedChapterNumbers.set(chapter.number, chaptersToImport[index].number);
+      });
+      const importedBackMatterForManifest: BackMatter = {
+        ...imported.backMatter,
+        scriptureIndex: imported.backMatter.scriptureIndex.map((entry) => ({
+          ...entry,
+          chapters: entry.chapters.map((number) => importedChapterNumbers.get(number) ?? number),
+        })),
+        readingGroupGuide: imported.backMatter.readingGroupGuide.map((guide) => ({
+          ...guide,
+          chapterNumber: importedChapterNumbers.get(guide.chapterNumber) ?? guide.chapterNumber,
+        })),
+      };
+      const newChapters: ChapterDraft[] = chaptersToImport.map((chapter) => {
+        const sections: SectionDraft[] = chapter.sections.map((section, index) => ({
+          chapterNumber: chapter.number,
+          sectionNumber: index + 1,
+          heading: section.heading,
+          body: section.body,
+          wordCount: countWords(section.body),
+          status: "complete",
+        }));
+        return {
+          number: chapter.number,
+          title: chapter.title,
+          intro: chapter.intro,
+          epigraph: "",
+          sections,
+          forwardQuestion: "",
+          keyTakeaways: chapter.keyTakeaways,
+          reflectionQuestions: chapter.reflectionQuestions,
+          totalWordCount: countWords(chapter.intro)
+            + countWords(chapter.keyTakeaways.join(" "))
+            + countWords(chapter.reflectionQuestions.join(" "))
+            + sections.reduce((total, section) => total + section.wordCount, 0),
+          status: "complete",
+        };
+      });
+      const importedBackMatter = importedBackMatterForManifest.scriptureIndex.length
+        || importedBackMatterForManifest.glossary.length
+        || importedBackMatterForManifest.readingGroupGuide.length
+        || importedBackMatterForManifest.recommendedResources.length
+        || importedBackMatterForManifest.additionalSections.length
+        ? importedBackMatterForManifest
+        : null;
+      const parsedManifest = EbookManifestSchema.strict().parse(appendToCurrentBook && completedManifest
+        ? {
+          ...completedManifest,
+          chapters: [...completedManifest.chapters, ...newChapters].sort((left, right) => left.number - right.number),
+          frontMatter: mergeImportedFrontMatter(completedManifest.frontMatter, imported.frontMatter),
+          backMatter: mergeImportedBackMatter(completedManifest.backMatter, importedBackMatterForManifest),
+          totalWordCount: 0,
+          generatedAt: new Date().toISOString(),
+        }
+        : {
+          jobId: newJobId(),
+          bookTitle: imported.bookTitle,
+          subtitle: imported.subtitle,
+          authorName: "the Author",
+          frontMatter: imported.frontMatter,
+          chapters: newChapters,
+          totalWordCount: 0,
+          allQuotes: [],
+          generatedAt: new Date().toISOString(),
+          backMatter: importedBackMatter,
+        });
+      const manifest = recalculateManifestTotal(parsedManifest);
+      const contentMap: ContentMap = {
+        totalEstimatedWords: manifest.totalWordCount,
+        overarchingThemes: manifest.chapters.map((chapter) => chapter.title),
+        teachingArc: "",
+        coreThesis: "",
+        targetAudience: "",
+        uniqueVocabulary: [],
+        toneMap: "",
+        segments: [],
+        allQuotes: [],
+      };
+
+      jobIdRef.current = manifest.jobId;
+      setSectionAssignments([]);
+      setSourceTranscripts([]);
+      sourceTranscriptsRef.current = [];
+      setQualityReport(null);
+      setAuditReport(null);
+      setPendingAuditProposal(null);
+      setAuditUndoSnapshot(null);
+      setExportUrls(null);
+      setProgress({
+        total: manifest.chapters.reduce((total, chapter) => total + chapter.sections.length, 0),
+        completed: manifest.chapters.reduce((total, chapter) => total + chapter.sections.length, 0),
+      });
+      setReviewContext({ contentMap, frontMatter: manifest.frontMatter });
+      setReviewTab("manuscript");
+      setStage("complete");
+      setError(null);
+      syncCompletedManifest(manifest);
+      setManuscriptText("");
+      setManuscriptFile(null);
+      setManuscriptImportMode("append");
+      if (manuscriptFileInputRef.current) manuscriptFileInputRef.current.value = "";
+      addLog(`${appendToCurrentBook ? "✓ Appended manuscript chapters" : "✓ Imported manuscript"} without generation — ${manifest.chapters.length} chapters, ${manifest.totalWordCount.toLocaleString()} words`);
+    } catch (importError) {
+      const message = formatManuscriptImportError(importError);
+      setManuscriptImportError(message);
+      addLog(`✗ Manuscript import failed: ${message}`);
+    } finally {
+      setManuscriptImporting(false);
+    }
+  }, [
+    addLog,
+    completedManifest,
+    manuscriptFile,
+    manuscriptImporting,
+    manuscriptImportMode,
+    manuscriptImportScope,
+    manuscriptText,
+    recalculateManifestTotal,
+    stage,
+    syncCompletedManifest,
+  ]);
 
   const persistSourceMapState = useCallback((
     assignments: SectionAssignment[],
@@ -5063,6 +5350,121 @@ export function EbookPipeline({
         )}
       </div>
 
+      <section className="space-y-4 rounded-2xl border border-violet-500/20 bg-slate-900/50 p-4 lg:p-5">
+        <div>
+          <h3 className="text-sm font-semibold uppercase tracking-widest text-slate-200">Import a finished manuscript</h3>
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            Paste plain text or upload a .docx. Import one chapter at a time or a full book; the studio preserves scripture blocks and tables, keeps nested headings inside their section, and does not rewrite the manuscript.
+          </p>
+        </div>
+        <div className="grid gap-3 lg:grid-cols-2">
+          <label className="block text-sm font-medium text-slate-300">
+            Paste manuscript text
+            <textarea
+              value={manuscriptText}
+              onChange={(event) => {
+                setManuscriptText(event.target.value);
+                setManuscriptFile(null);
+                setManuscriptImportError(null);
+                if (manuscriptFileInputRef.current) manuscriptFileInputRef.current.value = "";
+              }}
+              disabled={manuscriptImporting || (isRunning && stage !== "complete" && stage !== "failed")}
+              rows={7}
+              placeholder="Paste your already edited manuscript here…"
+              className="mt-2 min-h-40 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-base leading-relaxed text-white placeholder:text-slate-500 disabled:opacity-60"
+            />
+          </label>
+          <div className="flex flex-col items-start gap-3">
+            <label className="block w-full text-sm font-medium text-slate-300">
+              Manuscript scope
+              <select
+                value={manuscriptImportScope}
+                onChange={(event) => {
+                  const parsedScope = ManuscriptImportScopeSchema.safeParse(event.currentTarget.value);
+                  if (!parsedScope.success) {
+                    setManuscriptImportError("Choose whether this import contains one chapter or a full book.");
+                    return;
+                  }
+                  setManuscriptImportScope(parsedScope.data);
+                  setManuscriptImportError(null);
+                }}
+                disabled={manuscriptImporting || isRunning}
+                className="mt-2 min-h-[48px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white disabled:opacity-60"
+              >
+                <option value="book">Full book — detect all chapters</option>
+                <option value="chapter">One chapter — import chapter by chapter</option>
+              </select>
+            </label>
+            <span className="text-sm font-medium text-slate-300">Or upload a Word document</span>
+            <input
+              ref={manuscriptFileInputRef}
+              type="file"
+              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              className="sr-only"
+              disabled={manuscriptImporting || isRunning}
+              onChange={(event) => {
+                const file = event.target.files?.[0] ?? null;
+                setManuscriptFile(file);
+                setManuscriptText("");
+                setManuscriptImportError(null);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => manuscriptFileInputRef.current?.click()}
+              disabled={manuscriptImporting || isRunning}
+              className="min-h-[48px] rounded-xl border border-violet-400/35 bg-violet-500/10 px-4 py-3 text-sm font-semibold text-violet-100 disabled:opacity-50"
+            >
+              Choose .docx file
+            </button>
+            <p className="min-h-6 text-sm text-slate-400">
+              {manuscriptFile ? manuscriptFile.name : "DOCX files up to 25 MB"}
+            </p>
+            {completedManifest && (
+              <label className="block w-full text-sm font-medium text-slate-300">
+                Import behavior
+                <select
+                  value={manuscriptImportMode}
+                  onChange={(event) => {
+                    const parsedMode = ManuscriptImportModeSchema.safeParse(event.currentTarget.value);
+                    if (!parsedMode.success) {
+                      setManuscriptImportError("Choose whether to append to or replace the current book.");
+                      return;
+                    }
+                    setManuscriptImportMode(parsedMode.data);
+                    setManuscriptImportError(null);
+                  }}
+                  disabled={manuscriptImporting || isRunning}
+                  className="mt-2 min-h-[48px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white disabled:opacity-60"
+                >
+                  <option value="append">Append imported chapter(s) to this book</option>
+                  <option value="replace">Replace this book with the import</option>
+                </select>
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={() => void importExistingManuscript()}
+              disabled={manuscriptImporting || isRunning || (!manuscriptFile && !manuscriptText.trim())}
+              className="min-h-[48px] w-full rounded-xl bg-gradient-to-r from-violet-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 lg:w-auto"
+            >
+              {manuscriptImporting
+                ? "Importing locally…"
+                : completedManifest && manuscriptImportMode === "append"
+                  ? "Append to Final Review"
+                  : completedManifest
+                    ? "Replace Final Review"
+                    : "Add to Final Review"}
+            </button>
+          </div>
+        </div>
+        {manuscriptImportError && (
+          <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+            {manuscriptImportError}
+          </p>
+        )}
+      </section>
+
       {/* Inline save bar */}
       {showSaveBar && onSaveProject && (
         <div className="flex items-center gap-2 rounded-xl border border-cyan-500/25 bg-slate-900/80 px-4 py-3">
@@ -5768,6 +6170,43 @@ export function EbookPipeline({
               </div>
             </div>
 
+            {(completedManifest.frontMatter.additionalSections?.length ?? 0) > 0 && (
+              <div className="space-y-3 rounded-xl border border-slate-700/40 bg-slate-900/30 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Additional Front Matter</p>
+                {completedManifest.frontMatter.additionalSections?.map((section, index) => (
+                  <div key={`${section.title}-${index}`} className="space-y-2 border-b border-slate-800/60 pb-3 last:border-0 last:pb-0">
+                    <ProseEditor
+                      label={section.title}
+                      value={section.content}
+                      onChange={(value) => updateCompletedManifest((current) => ({
+                        ...current,
+                        frontMatter: {
+                          ...current.frontMatter,
+                          additionalSections: (current.frontMatter.additionalSections ?? []).map((item, itemIndex) => (
+                            itemIndex === index ? { ...item, content: value } : item
+                          )),
+                        },
+                      }))}
+                      rows={4}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateCompletedManifest((current) => ({
+                        ...current,
+                        frontMatter: {
+                          ...current.frontMatter,
+                          additionalSections: (current.frontMatter.additionalSections ?? []).filter((_, itemIndex) => itemIndex !== index),
+                        },
+                      }))}
+                      className="min-h-12 rounded-xl border border-red-500/40 bg-red-500/10 px-3 text-xs font-semibold text-red-200"
+                    >
+                      Remove {section.title}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Back Matter — only shown when the back matter generation stage has completed */}
             {completedManifest.backMatter && (
               <div className="border-t border-slate-700/40 pt-4 space-y-3">
@@ -5851,11 +6290,67 @@ export function EbookPipeline({
                       {completedManifest.backMatter.scriptureIndex.map((entry, i) => (
                         <div key={i} className="flex items-start gap-2 text-xs">
                           <span className="font-semibold text-slate-300 shrink-0">{entry.reference}</span>
-                          <span className="text-slate-500">({entry.translation})</span>
-                          <span className="text-slate-600 ml-auto shrink-0">Ch. {entry.chapters.join(", ")}</span>
+                          {entry.translation && <span className="text-slate-500">({entry.translation})</span>}
+                          {entry.chapters.length > 0 && (
+                            <span className="text-slate-600 ml-auto shrink-0">Ch. {entry.chapters.join(", ")}</span>
+                          )}
                         </div>
                       ))}
                     </div>
+                  </div>
+                )}
+                {(completedManifest.backMatter.recommendedResources?.length ?? 0) > 0 && (
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                      Recommended Resources
+                    </label>
+                    <textarea
+                      value={completedManifest.backMatter.recommendedResources.join("\n")}
+                      onChange={(event) => updateCompletedManifest((current) => ({
+                        ...current,
+                        backMatter: current.backMatter ? {
+                          ...current.backMatter,
+                          recommendedResources: event.target.value.split(/\n+/).map((item) => item.trim()).filter(Boolean),
+                        } : current.backMatter,
+                      }))}
+                      rows={4}
+                      className="w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-base text-slate-100 outline-none focus:border-cyan-500/40"
+                    />
+                  </div>
+                )}
+                {(completedManifest.backMatter.additionalSections?.length ?? 0) > 0 && (
+                  <div className="space-y-3">
+                    {completedManifest.backMatter.additionalSections?.map((section, index) => (
+                      <div key={`${section.title}-${index}`} className="space-y-2 border-b border-slate-800/60 pb-3 last:border-0 last:pb-0">
+                        <ProseEditor
+                          label={section.title}
+                          value={section.content}
+                          onChange={(value) => updateCompletedManifest((current) => ({
+                            ...current,
+                            backMatter: current.backMatter ? {
+                              ...current.backMatter,
+                              additionalSections: (current.backMatter.additionalSections ?? []).map((item, itemIndex) => (
+                                itemIndex === index ? { ...item, content: value } : item
+                              )),
+                            } : current.backMatter,
+                          }))}
+                          rows={4}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => updateCompletedManifest((current) => ({
+                            ...current,
+                            backMatter: current.backMatter ? {
+                              ...current.backMatter,
+                              additionalSections: (current.backMatter.additionalSections ?? []).filter((_, itemIndex) => itemIndex !== index),
+                            } : current.backMatter,
+                          }))}
+                          className="min-h-12 rounded-xl border border-red-500/40 bg-red-500/10 px-3 text-xs font-semibold text-red-200"
+                        >
+                          Remove {section.title}
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

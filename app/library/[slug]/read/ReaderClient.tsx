@@ -23,6 +23,7 @@ import { AnnotationsPanel, saveAnnotation, loadAnnotations, ANNO_COLOR_MAP } fro
 import type { AnnotationColor, Annotation } from "./AnnotationsPanel";
 import { useAudioPlayer } from "@/lib/audio-player-context";
 import { normalizeEmbeddedScriptureBlockquotes } from "@/lib/ebook-markdown";
+import { parseMarkdownTableBlock } from "@/lib/ebook-manuscript";
 import { z } from "zod";
 
 // ── Reader theme palette ──────────────────────────────────────────────────────
@@ -298,6 +299,62 @@ function renderBody(
         </div>,
       );
       i++; continue;
+    }
+
+    const markdownTable = parseMarkdownTableBlock(lines, i);
+    if (markdownTable) {
+      const k = pkey();
+      const cellText = (value: string) => bionicMode
+        ? <BionicText text={value} paraKey={k} onWordTap={onWordTap} />
+        : <HighlightedLine text={value} annotations={annotations} paraKey={k} onWordTap={onWordTap} />;
+      nodes.push(
+        <div
+          key={`table-${i}`}
+          style={{ maxWidth: "100%", overflowX: "auto", margin: "1.5em 0", breakInside: "avoid", cursor: audioOpen ? "pointer" : undefined }}
+        >
+          <table
+            data-pkey={k}
+            style={{ width: "100%", minWidth: "36rem", borderCollapse: "collapse", fontSize: "0.88em", lineHeight: 1.55, color: theme.text }}
+          >
+            <thead>
+              <tr>
+                {markdownTable.headers.map((header, columnIndex) => (
+                  <th
+                    key={columnIndex}
+                    scope="col"
+                    style={{ borderBottom: `1px solid ${theme.border}`, padding: "0.55em 0.65em", textAlign: "left", verticalAlign: "top", color: theme.heading, fontWeight: 700 }}
+                  >
+                    {cellText(header)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {markdownTable.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {row.map((cell, columnIndex) => (
+                    <td
+                      key={columnIndex}
+                      style={{
+                        borderBottom: `1px solid ${theme.border}`,
+                        padding: "0.65em",
+                        textAlign: "left",
+                        verticalAlign: "top",
+                        fontWeight: columnIndex === 0 ? 600 : 400,
+                      }}
+                    >
+                      {cellText(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      blockIdx++;
+      i = markdownTable.endIndex;
+      continue;
     }
 
     // H1 / H2 / H3 — breakInside/breakAfter prevent orphaned headings at column boundary
@@ -600,9 +657,7 @@ function ChapterView({
       {/* Sections */}
       {chapter.sections.map((section, idx) => (
         <section key={section.sectionNumber} style={{ marginBottom: "0.5em" }}>
-          {/* Never render the first section heading — it sits flush under the chapter title
-               and reads as a subtitle. Chapter context is already set by the chapter title. */}
-          {section.heading && idx > 0 && (
+          {section.heading && (
             <h2
               data-pkey={`s${idx}_h`}
               style={{
@@ -612,7 +667,7 @@ function ChapterView({
                 letterSpacing: "0.18em",
                 textTransform: "uppercase",
                 color:         theme.muted,
-                marginTop:     "3.25em",
+                marginTop:     idx === 0 ? "0.8em" : "3.25em",
                 marginBottom:  "1.75em",
                 paddingBottom: "0.65em",
                 borderBottom:  `1px solid ${theme.border}`,

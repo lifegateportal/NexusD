@@ -16,6 +16,7 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { markdownTableFromRows, parseMarkdownTableBlock } from "@/lib/ebook-manuscript";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -48,54 +49,65 @@ export type ProseEditorProps = {
 function textToHtml(text: string): string {
   if (!text) return "<p><br></p>";
 
-  // Split into paragraph-level chunks on double newlines
-  const chunks = text.split(/\n{2,}/);
+  const renderChunk = (chunk: string) => {
+    const trimmed = chunk.trim();
+    if (!trimmed) return "";
 
-  return chunks
-    .map((chunk) => {
-      const trimmed = chunk.trim();
-      if (!trimmed) return "";
+    if (trimmed.startsWith(">")) {
+      const quoteLines = trimmed.split("\n")
+        .map((line) => line.replace(/^(?:>\s*)+/, "").trim())
+        .filter(Boolean);
+      return `<blockquote>${quoteLines.map(inlineToHtml).join("<br>")}</blockquote>`;
+    }
+    if (trimmed.startsWith("### ")) return `<h3>${inlineToHtml(trimmed.slice(4))}</h3>`;
+    if (trimmed.startsWith("## ")) return `<h2>${inlineToHtml(trimmed.slice(3))}</h2>`;
+    if (trimmed.startsWith("# ")) return `<h1>${inlineToHtml(trimmed.slice(2))}</h1>`;
+    if (/^[-•]\s/.test(trimmed)) {
+      return `<ul>${trimmed.split(/\n/).map((line) => line.replace(/^[-•]\s/, "").trim()).filter(Boolean).map((line) => `<li>${inlineToHtml(line)}</li>`).join("")}</ul>`;
+    }
+    if (/^\d+\.\s/.test(trimmed)) {
+      return `<ol>${trimmed.split(/\n/).map((line) => line.replace(/^\d+\.\s/, "").trim()).filter(Boolean).map((line) => `<li>${inlineToHtml(line)}</li>`).join("")}</ol>`;
+    }
+    return `<p>${inlineToHtml(trimmed)}</p>`;
+  };
 
-      // Blockquote lines (> prefix)
-      if (trimmed.startsWith("> ") || trimmed.startsWith(">")) {
-        const inner = trimmed.replace(/^>\s?/, "").trim();
-        return `<blockquote>${inlineToHtml(inner)}</blockquote>`;
-      }
+  const lines = text.split("\n");
+  const blocks: string[] = [];
+  let proseLines: string[] = [];
+  const flushProse = () => {
+    if (proseLines.length > 0) blocks.push(renderChunk(proseLines.join("\n")));
+    proseLines = [];
+  };
 
-      // Headings
-      if (trimmed.startsWith("### ")) return `<h3>${inlineToHtml(trimmed.slice(4))}</h3>`;
-      if (trimmed.startsWith("## ")) return `<h2>${inlineToHtml(trimmed.slice(3))}</h2>`;
-      if (trimmed.startsWith("# ")) return `<h1>${inlineToHtml(trimmed.slice(2))}</h1>`;
-
-      // Unordered list items (- item or • item)
-      if (/^[-•]\s/.test(trimmed)) {
-        return `<ul>${trimmed
-          .split(/\n/)
-          .map((l) => l.replace(/^[-•]\s/, "").trim())
-          .filter(Boolean)
-          .map((l) => `<li>${inlineToHtml(l)}</li>`)
-          .join("")}</ul>`;
-      }
-
-      // Ordered list items (1. item)
-      if (/^\d+\.\s/.test(trimmed)) {
-        return `<ol>${trimmed
-          .split(/\n/)
-          .map((l) => l.replace(/^\d+\.\s/, "").trim())
-          .filter(Boolean)
-          .map((l) => `<li>${inlineToHtml(l)}</li>`)
-          .join("")}</ol>`;
-      }
-
-      return `<p>${inlineToHtml(trimmed)}</p>`;
-    })
-    .filter(Boolean)
-    .join("") || "<p><br></p>";
+  for (let index = 0; index < lines.length;) {
+    const table = parseMarkdownTableBlock(lines, index);
+    if (table) {
+      flushProse();
+      const header = table.headers.map((cell) => `<th>${inlineToHtml(cell)}</th>`).join("");
+      const rows = table.rows.map((row) => `<tr>${row.map((cell) => `<td>${inlineToHtml(cell)}</td>`).join("")}</tr>`).join("");
+      blocks.push(`<div class="table-scroll"><table><thead><tr>${header}</tr></thead><tbody>${rows}</tbody></table></div>`);
+      index = table.endIndex;
+    } else if (!lines[index].trim()) {
+      flushProse();
+      index++;
+    } else {
+      proseLines.push(lines[index]);
+      index++;
+    }
+  }
+  flushProse();
+  return blocks.filter(Boolean).join("") || "<p><br></p>";
 }
 
 /** Handle inline markdown within a block (bold, italic, scripture em) */
 function inlineToHtml(text: string): string {
-  return text
+  const escaped = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+  return escaped
     // Bold: **text**
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     // Scripture inline italic: *"text"* (reference)
@@ -119,6 +131,12 @@ function htmlToText(html: string): string {
 
     const el = node as Element;
     const tag = el.tagName?.toLowerCase();
+    if (tag === "table") {
+      const rows = Array.from(el.querySelectorAll("tr"))
+        .map((row) => Array.from(row.querySelectorAll("th, td")).map((cell) => nodeToText(cell).trim()))
+        .filter((row) => row.some(Boolean));
+      return rows.length > 0 ? markdownTableFromRows(rows) : "";
+    }
 
     const children = Array.from(node.childNodes).map(nodeToText).join("");
 
@@ -481,6 +499,11 @@ export function SharedProseToolbar({ className = "" }: { className?: string }) {
         .prose-editor ul { list-style: disc inside; padding-left: 0.5rem; margin: 0.4rem 0; }
         .prose-editor ol { list-style: decimal inside; padding-left: 0.5rem; margin: 0.4rem 0; }
         .prose-editor li { margin: 0.15rem 0; }
+        .prose-editor .table-scroll { max-width: 100%; overflow-x: auto; margin: 0.8rem 0; }
+        .prose-editor table { width: 100%; min-width: 32rem; border-collapse: collapse; table-layout: auto; }
+        .prose-editor th, .prose-editor td { border: 1px solid #475569; padding: 0.55rem 0.65rem; text-align: left; vertical-align: top; }
+        .prose-editor th { background: #1e293b; color: #e2e8f0; font-weight: 700; }
+        .prose-editor td { color: #cbd5e1; }
         .prose-editor strong { color: #f1f5f9; }
         .prose-editor em { color: #94a3b8; }
         .prose-editor u  { text-decoration-color: #22d3ee88; }

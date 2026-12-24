@@ -715,8 +715,10 @@ SEQUENCE RULE — ABSOLUTE: Write paragraphs in the EXACT ORDER ideas appear acr
 
 NO HEADINGS RULE — ABSOLUTE: Do NOT include any markdown heading (##, ###, #) as a paragraph element. The section heading is already rendered by the book layout. A heading inside the paragraphs array creates a duplicate label mid-chapter. Pure prose paragraphs only.
 
+TABLE RULE: When the source clearly compares multiple named standards, options, or principles across parallel details, represent that comparison as one GitHub-flavored Markdown pipe-table block. Include a header row and separator row, preserve only source-supported details, and do not invent or force tables where prose is clearer.
+
 Return:
-- paragraphs: an array of strings where EACH ELEMENT IS ONE PARAGRAPH of polished prose. Every paragraph is a separate array item. Never put more than one paragraph in a single array element. Do not use \n or \n\n inside any element — each element is exactly one paragraph.
+- paragraphs: an array of strings where each prose paragraph is a separate item. A Markdown table, when appropriate under TABLE RULE, is one item containing its complete multi-line table block. Do not combine prose paragraphs into a single item.
 - claimLedger: list of major claims and the excerpt numbers (1-based) that support each claim.
 - planSequenceIds: for EACH paragraph in the paragraphs array, provide the 0-based index of the paragraph plan step it fulfills. Must be non-decreasing (paragraph N cannot fulfill a plan step earlier than paragraph N-1's step).
 
@@ -734,7 +736,7 @@ Now write the section prose:`;
 
   const SectionBodySchema = z.object({
     paragraphs: z.array(z.string()).default([]).describe(
-      "Each element is exactly one paragraph of polished prose. Never embed newlines inside an element. Each paragraph is a standalone array item."
+      "Each element is one polished prose paragraph, or one complete Markdown pipe-table block with its header, separator, and rows."
     ),
     claimLedger: z.array(z.object({
       claim: z.string().default(""),

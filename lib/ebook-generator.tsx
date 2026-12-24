@@ -12,6 +12,7 @@ import { TRIM_SIZE_SPECS } from "@/lib/book-templates";
 import type { BookTemplateConfig } from "@/lib/book-templates";
 import { parseMarkdownBlockquote, formatScriptureReference } from "@/lib/scripture-formatter";
 import type { ScriptureQuote } from "@/lib/scripture-formatter";
+import { parseMarkdownTableBlock } from "@/lib/ebook-manuscript";
 import { existsSync } from "node:fs";
 import JSZip from "jszip";
 import {
@@ -19,6 +20,14 @@ import {
   Packer,
   Paragraph,
   TextRun,
+  Table,
+  TableRow,
+  TableCell,
+  WidthType,
+  ShadingType,
+  VerticalAlign,
+  BorderStyle,
+  TableLayoutType,
   HeadingLevel,
   AlignmentType,
   PageBreak,
@@ -1249,6 +1258,69 @@ function writeRunsParagraph(
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+function writePdfTable(doc: any, headers: string[], rows: string[][], fonts: PdfFontSet, tpl: BookTemplateConfig, bodyFontSize: number): void {
+  const columnCount = headers.length;
+  const tableRows = [headers, ...rows];
+  const contentWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+  const columnWeights = Array.from({ length: columnCount }, (_, columnIndex) => {
+    const maxLength = Math.max(1, ...tableRows.map((row) => (row[columnIndex] ?? "").length));
+    return Math.sqrt(maxLength);
+  });
+  const weightTotal = columnWeights.reduce((total, weight) => total + weight, 0);
+  const columnWidths = columnWeights.map((weight) => (weight / weightTotal) * contentWidth);
+  const padding = 6;
+  const cellFontSize = Math.max(8, bodyFontSize - 1);
+  const cleanCell = (value: string) => stripMarkdownForPdf(
+    applySmartTypography(value.replace(/<br\s*\/?>/gi, " ")),
+  );
+  const rowHeight = (row: string[], rowIndex: number) => {
+    const font = rowIndex === 0 ? fonts.sansBold : fonts.serif;
+    const heights = row.map((cell, columnIndex) => {
+      doc.font(font).fontSize(cellFontSize);
+      return doc.heightOfString(cleanCell(cell) || " ", {
+        width: Math.max(1, columnWidths[columnIndex] - padding * 2),
+        lineGap: 1,
+      });
+    });
+    return Math.max(cellFontSize + 4, ...heights) + padding * 2;
+  };
+  const drawRow = (row: string[], rowIndex: number, y: number) => {
+    const height = rowHeight(row, rowIndex);
+    let x = doc.page.margins.left;
+    row.forEach((cell, columnIndex) => {
+      const width = columnWidths[columnIndex];
+      doc.save();
+      doc.fillColor(rowIndex === 0 ? "#eef2f6" : "#ffffff").rect(x, y, width, height).fill();
+      doc.strokeColor("#b7c3d0").lineWidth(0.5).rect(x, y, width, height).stroke();
+      const isRowLabel = columnIndex === 0 && rowIndex > 0;
+      const font = rowIndex === 0 ? fonts.sansBold : isRowLabel ? fonts.serifBold : fonts.serif;
+      doc.font(font).fontSize(cellFontSize).fillColor("#1a1a1a");
+      doc.text(cleanCell(cell), x + padding, y + padding, {
+        width: Math.max(1, width - padding * 2),
+        lineGap: 1,
+      });
+      doc.restore();
+      x += width;
+    });
+    return y + height;
+  };
+
+  let y = doc.y;
+  for (let rowIndex = 0; rowIndex < tableRows.length; rowIndex++) {
+    let height = rowHeight(tableRows[rowIndex], rowIndex);
+    if (y + height > doc.page.height - doc.page.margins.bottom) {
+      doc.addPage();
+      doc.x = doc.page.margins.left;
+      y = doc.y;
+      if (rowIndex > 0) y = drawRow(headers, 0, y);
+      height = rowHeight(tableRows[rowIndex], rowIndex);
+    }
+    y = drawRow(tableRows[rowIndex], rowIndex, y);
+  }
+  doc.y = y + Math.max(8, tpl.paragraphGap);
+  doc.x = doc.page.margins.left;
+}
+
 function writeRichBody(doc: any, text: string, quotes: Quote[], fonts: PdfFontSet, tpl: BookTemplateConfig, options?: { italicFirstParagraph?: boolean; noIndentFirstParagraph?: boolean; smallCapOpener?: boolean }, bodyFontSize?: number) {
   const fontSize = bodyFontSize ?? tpl.bodyFontSize;
   const paragraphs = normalizeParagraphBreaks(text).split(/\n{2,}/).map((paragraph) => paragraph.trim()).filter(Boolean);
@@ -1261,6 +1333,15 @@ function writeRichBody(doc: any, text: string, quotes: Quote[], fonts: PdfFontSe
   paragraphs.forEach((paragraph) => {
     // Reset X position at the start of each paragraph to prevent carryover
     doc.x = doc.page.margins.left;
+
+    const paragraphLines = paragraph.split("\n");
+    const markdownTable = parseMarkdownTableBlock(paragraphLines, 0);
+    if (markdownTable && markdownTable.endIndex === paragraphLines.length) {
+      writePdfTable(doc, markdownTable.headers, markdownTable.rows, fonts, tpl, fontSize);
+      renderedIndex++;
+      justRenderedBlock = true;
+      return;
+    }
     
     // Detect AI-generated markdown blockquotes (> prefix) first
     const markdownQuote = parseMarkdownBlockquote(paragraph);
@@ -1275,6 +1356,23 @@ function writeRichBody(doc: any, text: string, quotes: Quote[], fonts: PdfFontSe
       writeScriptureBlock(doc, matchingQuote, fonts, tpl);
       renderedIndex++;
       justRenderedBlock = true; // Next paragraph should have no indent
+      return;
+    }
+
+    const minorHeading = /^###\s+(.+)$/.exec(paragraph);
+    if (minorHeading) {
+      const contentW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+      doc.moveDown(0.4);
+      doc.fontSize(fontSize).font(fonts.serifBold).fillColor("#1a1a1a")
+        .text(applySmartTypography(minorHeading[1].trim()), doc.page.margins.left, undefined, {
+          width: contentW,
+          lineGap: tpl.bodyLineGap,
+          indent: 0,
+          paragraphGap: 0,
+          align: "left",
+        });
+      renderedIndex++;
+      justRenderedBlock = true;
       return;
     }
 
@@ -1629,7 +1727,7 @@ function writeChapter(doc: any, chapter: ChapterDraft, quotes: Quote[], fonts: P
       doc.x = doc.page.margins.left;
     }
     
-    if (_firstSectionDone && section.heading?.trim()) {
+    if (section.heading?.trim()) {
       doc.moveDown(_firstSectionDone ? 0.8 : 0.4);
       doc
         .fontSize(tpl.sectionSize)
@@ -1644,7 +1742,13 @@ function writeChapter(doc: any, chapter: ChapterDraft, quotes: Quote[], fonts: P
     }
 
     // ── Amendment 4: Drop cap on the very first body paragraph of the chapter ──
-    if (!_firstSectionDone && section.body) {
+    const firstBodyBlock = normalizeParagraphBreaks(section.body).split(/\n{2,}/)[0]?.trim() ?? "";
+    const firstBlockLines = firstBodyBlock.split("\n");
+    const startsWithTable = Boolean(
+      firstBodyBlock
+      && parseMarkdownTableBlock(firstBlockLines, 0)?.endIndex === firstBlockLines.length,
+    );
+    if (!_firstSectionDone && section.body && !startsWithTable) {
       const bodyFontSizeResolved = bodyFontSize ?? tpl.bodyFontSize;
       // Extract the first paragraph and render it as a drop cap, then render
       // the remaining paragraphs normally (no smallCapOpener since drop cap covers it).
@@ -1796,6 +1900,16 @@ function escapeHtmlPreservingEmStrong(str: string): string {
     .join("");
 }
 
+function markdownInlineToEpubHtml(text: string): string {
+  const withHtmlMarkup = text
+    .replace(/\*\*\*(.+?)\*\*\*/gs, "<strong><em>$1</em></strong>")
+    .replace(/\*\*(.+?)\*\*/gs, "<strong>$1</strong>")
+    .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, "<em>$1</em>")
+    .replace(/__(.+?)__/gs, "<strong>$1</strong>")
+    .replace(/(?<!_)_([^_\n]+?)_(?!_)/g, "<em>$1</em>");
+  return markupInlineScripture(escapeHtmlPreservingEmStrong(withHtmlMarkup));
+}
+
 function paragraphsToHtml(text: string): string {
   return text
     .split(/\n{2,}/)
@@ -1836,6 +1950,22 @@ function quoteParagraphsToHtml(text: string, quotes: Quote[], options?: { italic
   const paragraphs = normalizeParagraphBreaks(text).split(/\n{2,}/).map((paragraph) => paragraph.trim()).filter(Boolean);
   let renderedIndex = 0;
   return paragraphs.map((paragraph) => {
+    const lines = paragraph.split("\n");
+    const markdownTable = parseMarkdownTableBlock(lines, 0);
+    if (markdownTable && markdownTable.endIndex === lines.length) {
+      const renderCell = (cell: string) => markdownInlineToEpubHtml(cell.replace(/<br\s*\/?>/gi, " "));
+      const head = markdownTable.headers.map((cell) =>
+        `<th style="border:1px solid #b7c3d0;background:#e2e8f0;padding:0.45em 0.6em;text-align:left;vertical-align:top;">${renderCell(cell)}</th>`
+      ).join("");
+      const body = markdownTable.rows.map((row) =>
+        `<tr>${row.map((cell, index) =>
+          `<td style="border:1px solid #d8e0e8;padding:0.45em 0.6em;vertical-align:top;${index === 0 ? "font-weight:bold;" : ""}">${renderCell(cell)}</td>`
+        ).join("")}</tr>`
+      ).join("");
+      renderedIndex++;
+      return `<div style="max-width:100%;overflow-x:auto;margin:1.5em 0;"><table style="width:100%;border-collapse:collapse;font-size:0.9em;line-height:1.45;"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
+
     // Detect AI-generated markdown blockquotes (> prefix) first — these are the most
     // reliable because they come directly from the model output.
     const markdownQuote = parseMarkdownBlockquote(paragraph);
@@ -1855,9 +1985,13 @@ function quoteParagraphsToHtml(text: string, quotes: Quote[], options?: { italic
       return `<blockquote class="scripture-block"><div class="scripture-verse">${verseHtml}</div>${refText ? `<div class="scripture-ref">${escapeHtml(refText)}</div>` : ""}</blockquote>`;
     }
 
-    // Drop markdown heading lines — they duplicate the section heading already
-    // rendered by the EPUB chapter structure above the body.
-    if (/^#{1,6}\s+/.test(paragraph)) return "";
+    const minorHeading = /^###\s+(.+)$/.exec(paragraph);
+    if (minorHeading) {
+      renderedIndex++;
+      return `<h3 style="margin:1.6em 0 0.6em;font-size:1.05em;font-weight:700;">${markdownInlineToEpubHtml(minorHeading[1].trim())}</h3>`;
+    }
+    // Drop main section headings because the EPUB chapter structure renders them above the body.
+    if (/^#{1,2}\s+/.test(paragraph)) return "";
     // Drop bare horizontal rules
     if (/^[-*_]{3,}\s*$/.test(paragraph)) return "";
 
@@ -1865,20 +1999,10 @@ function quoteParagraphsToHtml(text: string, quotes: Quote[], options?: { italic
     // instead of appearing with literal asterisks in the EPUB reader.
     // Apply BEFORE escapeHtml because escapeHtml doesn’t touch * characters,
     // so the order is: markdown→HTML tags, then escapeHtml for the text content.
-    const withHtmlMarkup = paragraph
-      .replace(/\*\*\*(.+?)\*\*\*/gs, "<strong><em>$1</em></strong>")
-      .replace(/\*\*(.+?)\*\*/gs, "<strong>$1</strong>")
-      .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, "<em>$1</em>")
-      .replace(/__(.+?)__/gs, "<strong>$1</strong>")
-      .replace(/(?<!_)_([^_\n]+?)_(?!_)/g, "<em>$1</em>");
-
     const classes = ["book-paragraph"];
     if (renderedIndex === 0) classes.push("no-indent");
     if (options?.italicFirstParagraph && renderedIndex === 0) classes.push("chapter-intro");
-    // markupInlineScripture + escapeHtml work on the tag-converted string.
-    // Text nodes inside our injected tags were not yet escaped, so run a targeted
-    // escape that preserves the <em>/<strong> wrapper tags we just added.
-    const escapedPara = markupInlineScripture(escapeHtmlPreservingEmStrong(withHtmlMarkup));
+    const escapedPara = markdownInlineToEpubHtml(paragraph);
     renderedIndex++;
     return `<p class="${classes.join(" ")}">${escapedPara}</p>`;
   }).filter(Boolean).join("\n");
@@ -1918,8 +2042,10 @@ function chapterToHtml(chapter: ChapterDraft, quotes: Quote[]): string {
     parts.push(`<p class="chapter-intro" style="text-align: center; font-weight: bold;">${escapeHtml(chapter.intro)}</p>`);
   }
 
-  // NO SECTION HEADINGS - skip section.heading rendering entirely
   for (const section of chapter.sections) {
+    if (section.heading?.trim()) {
+      parts.push(`<h2 style="margin:2em 0 0.75em;font-size:1.15em;font-weight:bold;">${escapeHtml(section.heading.trim())}</h2>`);
+    }
     parts.push(quoteParagraphsToHtml(section.body ?? "", quotes));
   }
 
@@ -2298,14 +2424,64 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
     return runs.length > 0 ? runs : [new TextRun({ text, size: baseSize, italics: allItalic, font: docxSerifFont })];
   }
 
-  function textToStyledParagraphs(text: string, noIndentFirst = false): Paragraph[] {
+  function textToStyledParagraphs(text: string, noIndentFirst = false, alignment = bodyAlign): Array<Paragraph | Table> {
     return normalizeParagraphBreaks(text)
       .split(/\n{2,}/)
       .map((para) => para.trim())
       .filter(Boolean)
       .flatMap((para, i) => {
-        // Drop heading lines — the section heading is already rendered above the body
-        if (/^#{1,6}\s+/.test(para)) return [];
+        const lines = para.split("\n");
+        const markdownTable = parseMarkdownTableBlock(lines, 0);
+        if (markdownTable && markdownTable.endIndex === lines.length) {
+          const rows = [markdownTable.headers, ...markdownTable.rows].map((row, rowIndex) => (
+            new TableRow({
+              children: row.map((cell, columnIndex) => {
+                const isEmphasized = rowIndex === 0 || columnIndex === 0;
+                const runs = isEmphasized
+                  ? [new TextRun({
+                      text: applySmartTypography(cell),
+                      bold: true,
+                      size: bodyHalfPt,
+                      font: rowIndex === 0 ? docxSansFont : docxSerifFont,
+                    })]
+                  : parseRunsForDocx(markInlineScriptureRefs(applySmartTypography(cell)), bodyHalfPt);
+                return new TableCell({
+                  children: [new Paragraph({ children: runs, spacing: { after: 0 } })],
+                  verticalAlign: VerticalAlign.CENTER,
+                  margins: { top: 80, bottom: 80, left: 100, right: 100 },
+                  shading: rowIndex === 0 ? { type: ShadingType.SOLID, fill: "E2E8F0" } : undefined,
+                });
+              }),
+            })
+          ));
+          const table = new Table({
+            rows,
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            layout: TableLayoutType.AUTOFIT,
+            borders: {
+              top: { style: BorderStyle.SINGLE, size: 4, color: "B7C3D0" },
+              bottom: { style: BorderStyle.SINGLE, size: 4, color: "B7C3D0" },
+              left: { style: BorderStyle.SINGLE, size: 4, color: "B7C3D0" },
+              right: { style: BorderStyle.SINGLE, size: 4, color: "B7C3D0" },
+              insideHorizontal: { style: BorderStyle.SINGLE, size: 2, color: "D8E0E8" },
+              insideVertical: { style: BorderStyle.SINGLE, size: 2, color: "D8E0E8" },
+            },
+          });
+          return [new Paragraph({ spacing: { after: 100 } }), table, new Paragraph({ spacing: { after: 100 } })];
+        }
+
+        const minorHeading = /^###\s+(.+)$/.exec(para);
+        if (minorHeading) {
+          return [
+            new Paragraph({
+              style: "NxBodyText",
+              children: parseRunsForDocx(`**${minorHeading[1].trim()}**`, bodyHalfPt),
+              spacing: { before: 160, after: 80 },
+            }),
+          ];
+        }
+        // Drop main section headings because the section title is rendered above the body.
+        if (/^#{1,2}\s+/.test(para)) return [];
         // Drop horizontal rules
         if (/^[-*_]{3,}\s*$/.test(para)) return [];
         // Detect markdown blockquote for scripture
@@ -2319,7 +2495,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
             // Amendment 4: named style — publisher editorial workflows (InDesign import, macros)
             style: "NxBodyText",
             children: parseRunsForDocx(processedPara, bodyHalfPt),
-            alignment: bodyAlign,
+            alignment,
             spacing: { after: paraSpacingAfter, line: bodyLineSpacing },
             indent: noIndentFirst && i === 0 ? undefined : { firstLine: paraIndentTwips },
           }),
@@ -2383,7 +2559,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
   }
 
   // ── Front-matter children (title, copyright, TOC, preface, introduction) ──
-  const frontChildren: (Paragraph | TableOfContents)[] = [];
+  const frontChildren: (Paragraph | Table | TableOfContents)[] = [];
   const year = new Date().getFullYear();
 
   // Title page
@@ -2454,7 +2630,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
     new Paragraph({ children: [new PageBreak()] })
   );
 
-  const frontMatterSections: Array<{ title: string; children: Paragraph[] }> = [];
+  const frontMatterSections: Array<{ title: string; children: Array<Paragraph | Table> }> = [];
   for (const { title, text } of [
     { title: "Preface", text: frontMatter.preface },
     { title: "Introduction", text: frontMatter.introduction },
@@ -2482,10 +2658,10 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
   }
 
   // ── Per-chapter children ──────────────────────────────────────────────────
-  const chapterChildrenMap: Map<number, (Paragraph | TableOfContents)[]> = new Map();
+  const chapterChildrenMap: Map<number, (Paragraph | Table | TableOfContents)[]> = new Map();
 
   for (const chapter of chapters) {
-    const cc: (Paragraph | TableOfContents)[] = [];
+    const cc: (Paragraph | Table | TableOfContents)[] = [];
 
     cc.push(
       new Paragraph({
@@ -2535,7 +2711,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
     }
 
     for (const [sectionIndex, section] of chapter.sections.entries()) {
-      if (sectionIndex > 0 && section.heading?.trim()) {
+      if (section.heading?.trim()) {
         cc.push(
           new Paragraph({
             children: [new TextRun({ text: applySmartTypography(section.heading.trim()), bold: true, size: Math.round(scaledTpl.sectionSize * 2), color: scaledTpl.sectionColor.replace("#", ""), font: docxFontFor(scaledTpl.sectionFont) })],
@@ -2549,9 +2725,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
     }
 
     if (chapter.forwardQuestion?.trim()) {
-      cc.push(makeDocxDivider(), ...textToStyledParagraphs(chapter.forwardQuestion, true).map((p) =>
-        Object.assign(p, { alignment: AlignmentType.CENTER })
-      ));
+      cc.push(makeDocxDivider(), ...textToStyledParagraphs(chapter.forwardQuestion, true, AlignmentType.CENTER));
     }
 
     if ((chapter.keyTakeaways ?? []).length > 0) {
@@ -2600,7 +2774,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
   }
 
   // ── Back-matter sections ──────────────────────────────────────────────────
-  const backMatterSections: Array<{ title: string; children: Paragraph[] }> = [];
+  const backMatterSections: Array<{ title: string; children: Array<Paragraph | Table> }> = [];
 
   if (frontMatter.conclusion?.trim()) {
     backMatterSections.push({
@@ -2625,7 +2799,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
   }
 
   if ((frontMatter.resourcesList ?? []).length > 0) {
-    const children: Paragraph[] = [
+    const children: Array<Paragraph | Table> = [
       new Paragraph({ text: "Resources", heading: HeadingLevel.HEADING_1, spacing: { before: 400, after: 240 } }),
       makeDocxDivider(),
     ];
@@ -2644,7 +2818,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
   }
 
   if ((manifest.backMatter?.glossary ?? []).length > 0) {
-    const children: Paragraph[] = [
+    const children: Array<Paragraph | Table> = [
       new Paragraph({ text: "Glossary", heading: HeadingLevel.HEADING_1, spacing: { before: 400, after: 240 } }),
       makeDocxDivider(),
     ];
@@ -2670,7 +2844,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
   }
 
   if ((manifest.backMatter?.readingGroupGuide ?? []).length > 0) {
-    const children: Paragraph[] = [
+    const children: Array<Paragraph | Table> = [
       new Paragraph({ text: "Study Guide", heading: HeadingLevel.HEADING_1, spacing: { before: 400, after: 240 } }),
       makeDocxDivider(),
     ];
@@ -2698,7 +2872,7 @@ export async function generateDocxBuffer(manifest: EbookManifest, templateId?: s
 
   const scriptureIndex = manifest.backMatter?.scriptureIndex ?? [];
   if (scriptureIndex.length > 0) {
-    const children: Paragraph[] = [
+    const children: Array<Paragraph | Table> = [
       new Paragraph({ text: "Scripture Index", heading: HeadingLevel.HEADING_1, spacing: { before: 400, after: 240 } }),
       makeDocxDivider(),
     ];
