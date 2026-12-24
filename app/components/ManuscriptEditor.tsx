@@ -164,30 +164,33 @@ export function ManuscriptEditor({ manifest, onChange }: Props) {
 
   const addManualSection = useCallback(() => {
     if (!currentChapter) return;
-    const newSectionNum = currentChapter.sections.length + 1;
+    const activeIndex = currentChapter.sections.findIndex((section) => section.sectionNumber === activeSectionNum);
+    const insertionIndex = activeIndex < 0 ? currentChapter.sections.length : activeIndex + 1;
+    const sections = [...currentChapter.sections];
+    sections.splice(insertionIndex, 0, {
+      chapterNumber: activeChapter,
+      sectionNumber: insertionIndex + 1,
+      heading: `Section ${insertionIndex + 1}`,
+      body: "",
+      wordCount: 0,
+      status: "complete",
+    });
     onChange({
       ...manifest,
       chapters: manifest.chapters.map((c) =>
         c.number === activeChapter
           ? {
               ...c,
-              sections: [
-                ...c.sections,
-                {
-                  chapterNumber: activeChapter,
-                  sectionNumber: newSectionNum,
-                  heading: `Section ${newSectionNum}`,
-                  body: "",
-                  wordCount: 0,
-                  status: "complete",
-                },
-              ],
+              sections: sections.map((section, index) => ({
+                ...section,
+                sectionNumber: index + 1,
+              })),
             }
           : c
       ),
     });
-    setActiveSectionNum(newSectionNum);
-  }, [manifest, onChange, currentChapter, activeChapter]);
+    setActiveSectionNum(insertionIndex + 1);
+  }, [manifest, onChange, currentChapter, activeChapter, activeSectionNum]);
 
   const deleteChapter = useCallback((chapterNum: number) => {
     if (!window.confirm(`Delete Chapter ${chapterNum}? This cannot be undone.`)) return;

@@ -16,7 +16,7 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { markdownTableFromRows, parseMarkdownTableBlock } from "@/lib/ebook-manuscript";
+import { markdownTableFromRows, normalizeOrderedListParagraphs, parseMarkdownTableBlock } from "@/lib/ebook-manuscript";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -65,13 +65,13 @@ function textToHtml(text: string): string {
     if (/^[-•]\s/.test(trimmed)) {
       return `<ul>${trimmed.split(/\n/).map((line) => line.replace(/^[-•]\s/, "").trim()).filter(Boolean).map((line) => `<li>${inlineToHtml(line)}</li>`).join("")}</ul>`;
     }
-    if (/^\d+\.\s/.test(trimmed)) {
-      return `<ol>${trimmed.split(/\n/).map((line) => line.replace(/^\d+\.\s/, "").trim()).filter(Boolean).map((line) => `<li>${inlineToHtml(line)}</li>`).join("")}</ol>`;
+    if (/^\d+[.)]\s/.test(trimmed)) {
+      return `<ol>${trimmed.split(/\n/).map((line) => line.replace(/^\d+[.)]\s/, "").trim()).filter(Boolean).map((line) => `<li>${inlineToHtml(line)}</li>`).join("")}</ol>`;
     }
     return `<p>${inlineToHtml(trimmed)}</p>`;
   };
 
-  const lines = text.split("\n");
+  const lines = normalizeOrderedListParagraphs(text).split("\n");
   const blocks: string[] = [];
   let proseLines: string[] = [];
   const flushProse = () => {

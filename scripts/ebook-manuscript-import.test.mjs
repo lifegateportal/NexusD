@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parsePlainTextManuscript, parseMarkdownTableBlock } from "../lib/ebook-manuscript.ts";
+import {
+  normalizeOrderedListParagraphs,
+  parsePlainTextManuscript,
+  parseMarkdownTableBlock,
+} from "../lib/ebook-manuscript.ts";
 
 test("imports flattened manuscript headings and keeps comparison tables in a section", () => {
   const manuscript = [
@@ -49,6 +53,14 @@ test("parses Markdown table rows for the studio and published reader", () => {
   });
 });
 
+test("joins spaced numbered paragraphs and fixes repeated list numbering", () => {
+  assert.equal(normalizeOrderedListParagraphs([
+    "1. First point",
+    "1. Second point",
+    "1. Third point",
+  ].join("\n\n")), "1. First point\n2. Second point\n3. Third point");
+});
+
 test("splits numbered section headings from run-on manuscript text", () => {
   const parsed = parsePlainTextManuscript(
     "Chapter 1: Love in PracticeThe chapter begins.1. Love Drives Out All FearWalking in love changes us.2. Love Empowers You for ExploitsFaith moves forward.",
@@ -82,15 +94,16 @@ test("keeps five main Markdown sections distinct and nests subpoints under their
   ].join("\n\n"));
 
   assert.deepEqual(parsed.chapters[0].sections.map((section) => section.heading), [
+    "Chapter Opening",
     "The Weapon Satan Never Saw Coming",
     "The Same Love, Entrusted to You",
     "From the Golden Rule to the Believer’s Diamond Rule",
     "How Divine Love Actually Behaves",
     "Fearless, Strong, and Unstoppable",
   ]);
-  assert.match(parsed.chapters[0].sections[0].body, /### Strength Under Control/);
-  assert.doesNotMatch(parsed.chapters[0].sections[1].body, /Strength Under Control/);
-  assert.match(parsed.chapters[0].sections[2].body, /### Why Self-Love Is Not Enough/);
+  assert.match(parsed.chapters[0].sections[1].body, /### Strength Under Control/);
+  assert.doesNotMatch(parsed.chapters[0].sections[2].body, /Strength Under Control/);
+  assert.match(parsed.chapters[0].sections[3].body, /### Why Self-Love Is Not Enough/);
 });
 
 test("keeps short nested headings and block scripture inside their parent section", () => {
@@ -154,7 +167,7 @@ test("promotes a single chapter title when importing chapter by chapter", () => 
   assert.equal(parsed.chapters[0].sections[0].heading, "The Meaning of Change");
 });
 
-test("keeps imported chapter intro empty and moves opening prose into the first section", () => {
+test("imports pre-subtitle chapter prose as its own first section", () => {
   const parsed = parsePlainTextManuscript([
     "Chapter 1: The Foundation of Love",
     "This opening paragraph belongs in the chapter body.",
@@ -163,8 +176,9 @@ test("keeps imported chapter intro empty and moves opening prose into the first 
   ].join("\n\n"));
 
   assert.equal(parsed.chapters[0].intro, "");
-  assert.equal(parsed.chapters[0].sections[0].heading, "The Foundation of Love");
+  assert.equal(parsed.chapters[0].sections[0].heading, "Chapter Opening");
   assert.match(parsed.chapters[0].sections[0].body, /This opening paragraph belongs in the chapter body\./);
+  assert.equal(parsed.chapters[0].sections[1].heading, "The Foundation of Love");
 });
 
 test("routes front matter, chapter review blocks, and typed back matter", () => {

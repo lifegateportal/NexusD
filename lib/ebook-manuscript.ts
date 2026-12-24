@@ -337,8 +337,48 @@ function parseReadingGroupGuide(parts: string[], chapters: Array<{ number: numbe
   return guide.filter((chapter) => chapter.questions.length > 0);
 }
 
+export function normalizeOrderedListParagraphs(text: string): string {
+  const paragraphs = text.split(/\n{2,}/);
+  const normalized: string[] = [];
+  const itemPattern = /^([ \t]*)(\d+)([.)])([ \t]+)([\s\S]*)$/;
+
+  for (let index = 0; index < paragraphs.length;) {
+    const firstMatch = itemPattern.exec(paragraphs[index]);
+    if (!firstMatch) {
+      normalized.push(paragraphs[index]);
+      index++;
+      continue;
+    }
+
+    const items: Array<{ text: string; match: RegExpExecArray }> = [
+      { text: paragraphs[index], match: firstMatch },
+    ];
+    index++;
+    while (index < paragraphs.length) {
+      const match = itemPattern.exec(paragraphs[index]);
+      if (!match || match[1] !== firstMatch[1]) break;
+      items.push({ text: paragraphs[index], match });
+      index++;
+    }
+
+    if (items.length === 1) {
+      normalized.push(items[0].text);
+      continue;
+    }
+
+    const start = Number(firstMatch[2]);
+    const alreadySequential = items.every(({ match }, itemIndex) => Number(match[2]) === start + itemIndex);
+    normalized.push(items.map(({ match }, itemIndex) => {
+      const number = alreadySequential ? Number(match[2]) : itemIndex + 1;
+      return `${match[1]}${number}${match[3]}${match[4]}${match[5]}`;
+    }).join("\n"));
+  }
+
+  return normalized.join("\n\n");
+}
+
 function normalizeImportedBody(parts: string[]): string {
-  return parts.map((part) => {
+  const body = parts.map((part) => {
     const lines = part.split("\n");
     const table = parseMarkdownTableBlock(lines, 0);
     if ((table && table.endIndex === lines.length) || part.trim().startsWith(">")) return part;
@@ -360,6 +400,7 @@ function normalizeImportedBody(parts: string[]): string {
     if (trailing) paragraphs.push(trailing);
     return paragraphs.join("\n\n");
   }).join("\n\n").trim();
+  return normalizeOrderedListParagraphs(body);
 }
 
 function headingBlock(text: string, role: "book-title" | "subtitle" | "chapter" | "section" | "minor-heading"): SourceBlock {
@@ -949,8 +990,11 @@ function structureBlocks(
   }
 
   for (const chapter of chapters) {
-    if (chapter.introParts.length > 0 && chapter.sections.length > 0) {
-      chapter.sections[0].parts.unshift(...chapter.introParts);
+    if (chapter.introParts.length > 0) {
+      chapter.sections.unshift({
+        heading: "Chapter Opening",
+        parts: chapter.introParts,
+      });
       chapter.introParts = [];
     }
     if (chapter.sections.length === 0) {
