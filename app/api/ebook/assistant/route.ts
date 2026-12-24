@@ -20,11 +20,11 @@ import {
 } from "@/lib/editorial-style-bible";
 import { SCRIPTURE_FORMATTING_RULES } from "@/lib/scripture-formatter";
 import {
-import { buildNexusLMTranscriptEvidence } from "@/lib/nexuslm-transcript-evidence";
   formatNexusLMConversationInstructions,
   NexusLMConversationInstructionsSchema,
 } from "@/lib/nexuslm-conversation";
 import { NexusLMResponseLengthSchema, NEXUSLM_RESPONSE_LENGTHS } from "@/lib/nexuslm-response";
+import { buildNexusLMTranscriptEvidence } from "@/lib/nexuslm-transcript-evidence";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
