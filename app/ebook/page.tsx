@@ -571,38 +571,61 @@ function EbookPageClient() {
 
   const handleSaveProject = useCallback(async (name: string, folderId?: string) => {
     try {
-      const raw = localStorage.getItem(JOB_STATE_KEY);
       const fallbackProject = currentProjectId
-        ? projects.find((p) => p.id === currentProjectId)
+        ? await getEbookProject(currentProjectId).catch(() => null)
         : null;
-      let parsedRaw: unknown = liveJobStateRef.current ?? fallbackProject?.jobState;
-
-      if (raw) {
-        try {
-          parsedRaw = JSON.parse(raw) as unknown;
-        } catch {
-          parsedRaw = liveJobStateRef.current ?? fallbackProject?.jobState;
+      const candidates = [
+        normalizeJobStateForSave(liveJobStateRef.current),
+        normalizeJobStateForSave(fallbackProject?.jobState),
+      ].filter((job): job is EbookJobState => job !== null);
+      try {
+        const raw = localStorage.getItem(JOB_STATE_KEY);
+        if (raw) {
+          const cachedJob = normalizeJobStateForSave(JSON.parse(raw) as unknown);
+          if (cachedJob) candidates.push(cachedJob);
         }
+      } catch {
+        // Continue with the in-memory, project, and IndexedDB copies.
       }
 
-      let jobState = normalizeJobStateForSave(parsedRaw);
-      if (!jobState) {
+      if (candidates.length === 0 || (ebookManifest && !candidates.some((job) => job.jobId === ebookManifest.jobId))) {
         const savedJobId = localStorage.getItem(JOB_STORAGE_KEY);
         if (savedJobId) {
-          parsedRaw = await getEbookJob(savedJobId).catch(() => null);
-          jobState = normalizeJobStateForSave(parsedRaw);
+          const storedJob = normalizeJobStateForSave(await getEbookJob(savedJobId).catch(() => null));
+          if (storedJob) candidates.push(storedJob);
         }
       }
 
+      const matchingJob = ebookManifest
+        ? candidates.find((job) => job.jobId === ebookManifest.jobId)
+        : candidates.find(hasResumableProgress) ?? candidates[0];
+      const manifestFallback = ebookManifest
+        ? EbookJobStateSchema.parse({
+            jobId: ebookManifest.jobId,
+            status: "complete",
+            createdAt: ebookManifest.generatedAt,
+            updatedAt: new Date().toISOString(),
+            manifestMetadata: {
+              bookTitle: ebookManifest.bookTitle,
+              subtitle: ebookManifest.subtitle,
+              authorName: ebookManifest.authorName,
+            },
+            chapters: ebookManifest.chapters,
+            frontMatter: ebookManifest.frontMatter,
+            backMatter: ebookManifest.backMatter ?? null,
+          })
+        : null;
+      let jobState = matchingJob ?? manifestFallback;
       if (!jobState) {
         setStatusMsg({ type: "error", text: "Nothing to save yet — start the pipeline first." });
-        return;
+        return false;
       }
-      const liveTranscripts = liveJobStateRef.current?.transcripts;
+      const liveJobMatches = liveJobStateRef.current?.jobId === jobState.jobId;
+      const liveTranscripts = liveJobMatches ? liveJobStateRef.current?.transcripts : undefined;
       if (liveTranscripts && liveTranscripts.length > 0) {
         jobState = { ...jobState, transcripts: liveTranscripts };
       }
-      const liveCoverHtml = liveJobStateRef.current?.coverHtml;
+      const liveCoverHtml = liveJobMatches ? liveJobStateRef.current?.coverHtml : undefined;
       if (liveCoverHtml !== undefined) {
         jobState = { ...jobState, coverHtml: liveCoverHtml };
       }
@@ -678,8 +701,10 @@ function EbookPageClient() {
           },
         }),
       }).catch(() => {});
+      return true;
     } catch (err) {
       setStatusMsg({ type: "error", text: err instanceof Error ? err.message : "Save failed." });
+      return false;
     }
   }, [currentProjectId, ebookManifest, normalizeJobStateForSave, projects]);
 
@@ -1006,6 +1031,7 @@ function EbookPageClient() {
         body:    JSON.stringify({
           manifest,
           coverAccent: "amber",
+          projectId: fullProject.id,
           ...(fullProject.publishedSlug ? { existingSlug: fullProject.publishedSlug } : {}),
         }),
       });
@@ -1392,7 +1418,7 @@ function EbookPageClient() {
                     setEbookJobState(mergedJob);
                     setHasContinueState(hasResumableProgress(mergedJob));
                   }}
-                  onSaveProject={(name) => void handleSaveProject(name)}
+                  onSaveProject={(name) => handleSaveProject(name)}
                 />
               </div>
             </div>

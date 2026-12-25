@@ -2251,7 +2251,7 @@ export function EbookPipeline({
   ) => void;
   onPipelineReset?: () => void;
   /** Called when the user clicks Save inside the pipeline. Receives the chosen project name. */
-  onSaveProject?: (name: string) => void;
+  onSaveProject?: (name: string) => Promise<boolean>;
 } = {}) {
   const [audioFiles, setAudioFiles] = useState<(File | null)[]>([null, null, null, null, null, null, null, null, null, null]);
   const [transcriptFiles, setTranscriptFiles] = useState<(File | null)[]>([null, null, null, null, null, null, null, null, null, null]);
@@ -2305,6 +2305,16 @@ export function EbookPipeline({
   const [showSaveBar, setShowSaveBar] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [savedConfirm, setSavedConfirm] = useState(false);
+  const [savingProject, setSavingProject] = useState(false);
+  const submitSaveProject = async () => {
+    if (!onSaveProject || !saveName.trim() || savingProject) return;
+    setSavingProject(true);
+    try {
+      setSavedConfirm(await onSaveProject(saveName.trim()));
+    } finally {
+      setSavingProject(false);
+    }
+  };
   const [reviewTab, setReviewTab] = useState<ReviewTab>("manuscript");
   const [sectionAssignments, setSectionAssignments] = useState<SectionAssignment[]>([]);
   const [sourceTranscripts, setSourceTranscripts] = useState<Array<{ label: string; text: string }>>([]);
@@ -5474,8 +5484,8 @@ export function EbookPipeline({
             onChange={(e) => { setSaveName(e.target.value); setSavedConfirm(false); }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && saveName.trim()) {
-                onSaveProject(saveName.trim());
-                setSavedConfirm(true);
+                e.preventDefault();
+                void submitSaveProject();
               } else if (e.key === "Escape") {
                 setShowSaveBar(false);
               }
@@ -5485,16 +5495,11 @@ export function EbookPipeline({
           />
           <button
             type="button"
-            disabled={!saveName.trim()}
-            onClick={() => {
-              if (saveName.trim()) {
-                onSaveProject(saveName.trim());
-                setSavedConfirm(true);
-              }
-            }}
+            disabled={!saveName.trim() || savingProject}
+            onClick={() => void submitSaveProject()}
             className="min-h-[48px] rounded-xl bg-cyan-600 px-5 text-sm font-semibold text-white hover:bg-cyan-500 disabled:opacity-40"
           >
-            {savedConfirm ? "✓ Saved" : "Save"}
+            {savingProject ? "Saving…" : savedConfirm ? "✓ Saved" : "Save"}
           </button>
           <button
             type="button"

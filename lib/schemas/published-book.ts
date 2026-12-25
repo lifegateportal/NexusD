@@ -5,6 +5,7 @@ export const CoverAccentSchema = z.enum(["amber", "cyan", "emerald", "rose", "vi
 export const PublishedBookEntrySchema = z.object({
   slug:           z.string(),
   jobId:          z.string().optional(),
+  projectId:      z.string().optional(),
   title:          z.string(),
   subtitle:       z.string(),
   authorName:     z.string(),
