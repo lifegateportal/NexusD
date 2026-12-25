@@ -10,8 +10,22 @@ const SCRIPTURE_REFERENCE_LINE =
   /^>\s*[—–-]\s*(?:[1-3]\s+)?[A-Z][A-Za-z]+(?:\s+[A-Za-z][A-Za-z]+){0,3}\s+\d+:\d+(?:[–-]\d+)?(?:\s+\([^)]+\))?$/;
 const DETACHED_TRANSLATION = /^\((?:NIV|ESV|KJV|NKJV|NASB|NLT|CSB|NRSV|RSV|AMP|MSG|CEV|GNT|NET|HCSB)\)$/i;
 
+function normalizeMojibakeTypography(text: string): string {
+  return text
+    .replaceAll("â€”", "—")
+    .replaceAll("â€“", "–")
+    .replaceAll("â€™", "’")
+    .replaceAll("â€˜", "‘")
+    .replaceAll("â€œ", "“")
+    .replaceAll("â€\u009d", "”")
+    .replaceAll("â€¢", "•")
+    .replaceAll("â€¦", "…")
+    .replaceAll("Â\u00a0", " ")
+    .replaceAll("Â ", " ");
+}
+
 export function normalizeEmbeddedScriptureBlockquotes(text: string): string {
-  const lines = text
+  const lines = normalizeMojibakeTypography(text)
     .split("\n")
     .flatMap((line) => {
       if (!SCRIPTURE_REFERENCE_MARKER.test(line)) return [line];

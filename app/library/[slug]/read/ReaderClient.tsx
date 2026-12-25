@@ -329,7 +329,15 @@ function renderBody(
         >
           <table
             data-pkey={k}
-            style={{ width: "max-content", minWidth: "36rem", borderCollapse: "collapse", fontSize: "0.88em", lineHeight: 1.55, color: theme.text }}
+          style={{
+            width: "100%",
+            minWidth: markdownTable.headers.length > 3 ? `${markdownTable.headers.length * 9}rem` : "100%",
+            tableLayout: "fixed",
+            borderCollapse: "collapse",
+            fontSize: "0.88em",
+            lineHeight: 1.55,
+            color: theme.text,
+          }}
           >
             <thead>
               <tr>
@@ -337,7 +345,7 @@ function renderBody(
                   <th
                     key={columnIndex}
                     scope="col"
-                    style={{ borderBottom: `1px solid ${theme.border}`, padding: "0.55em 0.65em", textAlign: "left", verticalAlign: "top", color: theme.heading, fontWeight: 700 }}
+                    style={{ borderBottom: `1px solid ${theme.border}`, padding: "0.55em 0.65em", textAlign: "left", verticalAlign: "top", overflowWrap: "anywhere", hyphens: "auto", color: theme.heading, fontWeight: 700 }}
                   >
                     {cellText(header)}
                   </th>
@@ -355,6 +363,8 @@ function renderBody(
                         padding: "0.65em",
                         textAlign: "left",
                         verticalAlign: "top",
+                        overflowWrap: "anywhere",
+                        hyphens: "auto",
                         fontWeight: columnIndex === 0 ? 600 : 400,
                       }}
                     >
