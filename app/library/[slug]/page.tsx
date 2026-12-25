@@ -4,7 +4,7 @@ import { EbookManifestSchema } from "@/lib/schemas/ebook";
 import { PublishedCatalogSchema } from "@/lib/schemas/published-book";
 import { getBookPreviewBlocks } from "@/lib/ebook-markdown";
 import ReadingListButton from "./ReadingListButton";
-import { DownloadButton } from "./DownloadButton";
+import { ShareBookButton } from "./ShareBookButton";
 import CommunityFeedback from "../CommunityFeedback";
 
 export const revalidate = 60;
@@ -212,11 +212,7 @@ export default async function BookLandingPage({
                 >
                   Start Reading
                 </Link>
-                <DownloadButton 
-                  slug={slug} 
-                  bookTitle={manifest.bookTitle}
-                  accentBg={accentBg}
-                />
+                <ShareBookButton slug={slug} title={manifest.bookTitle} />
                 <ReadingListButton
                   accentBg={accentBg}
                   entry={{
