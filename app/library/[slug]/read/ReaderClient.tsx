@@ -310,11 +310,26 @@ function renderBody(
       nodes.push(
         <div
           key={`table-${i}`}
-          style={{ maxWidth: "100%", overflowX: "auto", margin: "1.5em 0", breakInside: "avoid", cursor: audioOpen ? "pointer" : undefined }}
+          className="reader-table-scroll"
+          role="region"
+          aria-label="Scrollable table"
+          tabIndex={0}
+          style={{
+            width: "100%",
+            maxWidth: "100%",
+            minWidth: 0,
+            overflowX: "auto",
+            overscrollBehaviorX: "contain",
+            WebkitOverflowScrolling: "touch",
+            touchAction: "pan-x",
+            margin: "1.5em 0",
+            breakInside: "avoid",
+            cursor: audioOpen ? "pointer" : undefined,
+          }}
         >
           <table
             data-pkey={k}
-            style={{ width: "100%", minWidth: "36rem", borderCollapse: "collapse", fontSize: "0.88em", lineHeight: 1.55, color: theme.text }}
+            style={{ width: "max-content", minWidth: "36rem", borderCollapse: "collapse", fontSize: "0.88em", lineHeight: 1.55, color: theme.text }}
           >
             <thead>
               <tr>
@@ -1326,6 +1341,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   const containerRef    = useRef<HTMLDivElement>(null);
   const columnTrackRef  = useRef<HTMLDivElement>(null);
   const sentinelRef     = useRef<HTMLDivElement>(null);
+  const touchStartedInScrollableTableRef = useRef(false);
   const inactivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flipTimer       = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioOpenRef    = useRef(audioOpen);
@@ -1381,7 +1397,12 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
     if (annotationMode) return; // browser handles touches for text selection
     const el = containerRef.current;
     if (!el) return;
-    const block = (e: TouchEvent) => e.preventDefault();
+    const block = (e: TouchEvent) => {
+      const target = e.target;
+      const table = target instanceof Element ? target.closest<HTMLElement>(".reader-table-scroll") : null;
+      if (table && table.scrollWidth > table.clientWidth) return;
+      e.preventDefault();
+    };
     el.addEventListener("touchmove", block, { passive: false });
     return () => el.removeEventListener("touchmove", block);
   }, [annotationMode]);
@@ -1976,12 +1997,20 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   // ── Touch / swipe gestures ────────────────────────────────────────────────
   const onTouchStart = useCallback((e: React.TouchEvent) => {
     if (annotationMode) return; // browser owns touch for text selection; don't record swipe coords
+    const target = e.target;
+    const table = target instanceof Element ? target.closest<HTMLElement>(".reader-table-scroll") : null;
+    touchStartedInScrollableTableRef.current = Boolean(table && table.scrollWidth > table.clientWidth);
+    if (touchStartedInScrollableTableRef.current) return;
     touchStartX.current = e.touches[0].clientX;
     touchStartY.current = e.touches[0].clientY;
   }, [annotationMode]);
 
   const onTouchEnd = useCallback((e: React.TouchEvent) => {
     if (annotationMode) return; // browser owns touch for text selection
+    if (touchStartedInScrollableTableRef.current) {
+      touchStartedInScrollableTableRef.current = false;
+      return;
+    }
     const dx = e.changedTouches[0].clientX - touchStartX.current;
     const dy = e.changedTouches[0].clientY - touchStartY.current;
     // Only horizontal swipes wider than 40px and not mostly vertical
@@ -2207,7 +2236,7 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
           // Annotation mode: allow text selection; reading mode: fully locked
           userSelect:  annotationMode ? "text" : "none",
           WebkitUserSelect: annotationMode ? "text" : "none",
-          touchAction: annotationMode ? "auto" : "none",
+          touchAction: annotationMode ? "auto" : "pan-x",
         }}
         onClick={onAreaClick}
         onTouchStart={onTouchStart}
