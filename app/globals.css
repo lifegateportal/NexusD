@@ -44,6 +44,27 @@
 }
 
 @layer components {
+  [data-pjdl-library] > [data-pjdl-ask-chat] ~ footer {
+    display: none;
+  }
+
+  [data-pjdl-library] main > header,
+  [data-pjdl-library] main > div > header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+
+  [data-pjdl-library][data-pjdl-mode="dark"] main > header,
+  [data-pjdl-library][data-pjdl-mode="dark"] main > div > header {
+    background-color: #020617;
+  }
+
+  [data-pjdl-library][data-pjdl-mode="light"] main > header,
+  [data-pjdl-library][data-pjdl-mode="light"] main > div > header {
+    background-color: #fff;
+  }
+
   .safe-area-frame {
     padding-top: env(safe-area-inset-top);
     padding-right: env(safe-area-inset-right);

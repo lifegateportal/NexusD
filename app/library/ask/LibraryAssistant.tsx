@@ -737,41 +737,40 @@ export default function LibraryAssistant({
 
   return (
     <>
-      <div className="shrink-0 border-b border-slate-800/70 py-2 lg:py-3">
-        <div className="grid grid-cols-3 gap-2 lg:hidden">
+      <div className="sticky top-0 z-30 shrink-0 border-b border-slate-800/70 bg-slate-950 py-2 lg:py-3">
+        <div className={`grid gap-1.5 lg:hidden ${includeAdvancedTools ? "grid-cols-4" : "grid-cols-3"}`}>
           <button
             type="button"
             onClick={createNewChat}
             disabled={busy}
-            className="min-h-12 rounded-xl bg-amber-500 px-2 text-xs font-bold text-slate-950 disabled:opacity-50"
+            className="min-h-12 min-w-0 whitespace-nowrap rounded-xl bg-amber-500 px-1 text-[10px] font-bold text-slate-950 disabled:opacity-50"
           >
             + New chat
           </button>
-          {includeAdvancedTools ? (
+          <button
+            type="button"
+            onClick={() => { setHistoryOpen((open) => !open); setOutlinePickerOpen(false); }}
+            aria-expanded={historyOpen}
+            className="min-h-12 min-w-0 whitespace-nowrap rounded-xl border border-slate-700 px-1 text-[10px] font-semibold text-slate-200"
+          >
+            Saved chats
+          </button>
+          {includeAdvancedTools && (
             <button
               type="button"
               onClick={() => setToolsOpen((open) => !open)}
               aria-expanded={toolsOpen}
-              className="min-h-12 rounded-xl border border-slate-700 px-2 text-xs font-semibold text-slate-200"
+              className="min-h-12 min-w-0 whitespace-nowrap rounded-xl border border-slate-700 px-1 text-[10px] font-semibold text-slate-200"
             >
-              {toolsOpen ? "Close tools" : "Tools"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setHistoryOpen((open) => !open)}
-              aria-expanded={historyOpen}
-              className="min-h-12 rounded-xl border border-slate-700 px-2 text-xs font-semibold text-slate-200"
-            >
-              Saved chats
+              {toolsOpen ? "Close" : "Tools"}
             </button>
           )}
-          <label>
+          <label className="min-w-0">
             <span className="sr-only">Search scope</span>
             <select
               value={scope}
               onChange={(event) => setScope(event.target.value as SearchScope)}
-              className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-900 px-1 text-base font-semibold text-slate-200"
+              className="min-h-12 w-full min-w-0 rounded-xl border border-slate-700 bg-slate-900 px-1 text-base font-semibold text-slate-200"
             >
               <option value="all">All</option>
               <option value="videos">Sermons</option>
@@ -825,14 +824,6 @@ export default function LibraryAssistant({
         {toolsOpen && (
           <div className="mt-2 rounded-xl border border-slate-800 bg-slate-900/70 p-2">
             <div className="grid grid-cols-2 gap-2 lg:max-w-2xl">
-              <button
-                type="button"
-                onClick={() => { setHistoryOpen((open) => !open); setOutlinePickerOpen(false); }}
-                aria-expanded={historyOpen}
-                className="min-h-12 rounded-xl border border-slate-700 px-3 text-sm font-semibold text-slate-200 lg:hidden"
-              >
-                Saved chats ({conversations.length})
-              </button>
               <button
                 type="button"
                 onClick={() => { setOutlinePickerOpen((open) => !open); setHistoryOpen(false); }}

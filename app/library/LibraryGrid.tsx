@@ -120,48 +120,70 @@ export default function LibraryGrid({
 
   return (
     <div>
-      {/* Search input */}
-      <div className="relative mb-8">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1.5}
-          className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
-        >
-          <path d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search books, authors…"
-          className={`w-full rounded-xl border py-3 pl-11 pr-4 text-base outline-none transition focus:ring-1 ${light ? "border-slate-300 bg-white text-slate-900 placeholder-slate-500 focus:border-slate-500 focus:ring-slate-400" : "border-slate-700/60 bg-slate-900/60 text-slate-200 placeholder-slate-600 focus:border-slate-500 focus:ring-slate-600"}`}
-        />
-      </div>
-
-      {/* Book count */}
-      <p className={`mb-8 text-xs font-medium ${light ? "text-slate-600" : "text-slate-400"}`}>
-        {filtered.length} {filtered.length === 1 ? "book" : "books"}
-        {query ? ` matching "${query}"` : " published"}
-      </p>
-
-      {filtered.length === 0 ? (
-        <div className="flex min-h-[30vh] flex-col items-center justify-center text-center">
-          <p className={`mb-1 ${light ? "text-slate-700" : "text-slate-400"}`}>No books match your search.</p>
-          <button
-            onClick={() => setQuery("")}
-            className={`mt-3 inline-flex min-h-12 items-center px-4 text-sm underline-offset-2 transition hover:underline ${light ? "text-slate-700 hover:text-black" : "text-slate-400 hover:text-white"}`}
+      <header className={`sticky top-0 z-20 -mx-4 mb-4 border-b px-4 py-3 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 ${light ? "border-slate-200 bg-white" : "border-slate-800/60 bg-slate-950"}`}>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 md:grid-cols-[auto_minmax(0,1fr)_auto] md:gap-4">
+          <h1 className={`min-w-0 text-2xl font-bold tracking-tight ${light ? "text-slate-950" : "text-white"}`}>
+            Books
+          </h1>
+          <Link
+            href="/library/my-list"
+            className={`col-start-2 row-start-1 inline-flex min-h-12 items-center justify-center rounded-xl border px-4 text-sm font-semibold md:col-start-3 ${light ? "border-slate-300 text-cyan-800" : "border-slate-700 text-cyan-300"}`}
           >
-            Clear search
-          </button>
+            My List
+          </Link>
+          {books.length > 0 && (
+            <label className="relative col-span-2 row-start-2 block min-w-0 md:col-span-1 md:col-start-2 md:row-start-1 md:w-1/2 md:min-w-60 md:justify-self-end">
+              <span className="sr-only">Search books and authors</span>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.5}
+                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+              >
+                <path d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search books, authors…"
+                className={`min-h-12 w-full rounded-xl border pl-11 pr-4 text-base outline-none transition focus:ring-1 ${light ? "border-slate-300 bg-white text-slate-900 placeholder-slate-500 focus:border-slate-500 focus:ring-slate-400" : "border-slate-700/60 bg-slate-900/60 text-slate-200 placeholder-slate-600 focus:border-slate-500 focus:ring-slate-600"}`}
+              />
+            </label>
+          )}
+        </div>
+      </header>
+
+      {books.length === 0 ? (
+        <div className={`flex min-h-48 items-center justify-center rounded-2xl border px-5 text-center ${light ? "border-slate-200 bg-white text-slate-600" : "border-slate-800 bg-slate-900/50 text-slate-400"}`}>
+          No books have been published yet.
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:gap-x-6 sm:gap-y-10 lg:grid-cols-3 lg:gap-10">
-          {filtered.map((book) => (
-            <LibraryBookCard key={book.slug} book={book} colorMode={colorMode} />
-          ))}
-        </div>
+        <>
+          <p className={`mb-4 text-xs font-medium ${light ? "text-slate-600" : "text-slate-400"}`}>
+            {filtered.length} {filtered.length === 1 ? "book" : "books"}
+            {query ? ` matching "${query}"` : " published"}
+          </p>
+
+          {filtered.length === 0 ? (
+            <div className="flex min-h-[30vh] flex-col items-center justify-center text-center">
+              <p className={`mb-1 ${light ? "text-slate-700" : "text-slate-400"}`}>No books match your search.</p>
+              <button
+                onClick={() => setQuery("")}
+                className={`mt-3 inline-flex min-h-12 items-center px-4 text-sm underline-offset-2 transition hover:underline ${light ? "text-slate-700 hover:text-black" : "text-slate-400 hover:text-white"}`}
+              >
+                Clear search
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:gap-x-6 sm:gap-y-10 lg:grid-cols-3 lg:gap-10">
+              {filtered.map((book) => (
+                <LibraryBookCard key={book.slug} book={book} colorMode={colorMode} />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
