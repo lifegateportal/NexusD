@@ -39,10 +39,18 @@ function MiniCover({ entry }: { entry: ReadingListEntry }) {
   );
 }
 
-export default function MyListPanel({ colorMode }: { colorMode: "dark" | "light" }) {
+export default function MyListPanel({
+  colorMode,
+  standalone = false,
+}: {
+  colorMode: "dark" | "light";
+  standalone?: boolean;
+}) {
   const light = colorMode === "light";
   const [list, setList] = useState<ReadingListEntry[]>([]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(standalone);
+  const heading = light ? "text-slate-950" : "text-white";
+  const body = light ? "text-slate-600" : "text-slate-400";
 
   useEffect(() => {
     setList(getReadingList());
@@ -54,27 +62,33 @@ export default function MyListPanel({ colorMode }: { colorMode: "dark" | "light"
   }
 
   return (
-    <section className={`border-b py-8 ${light ? "border-slate-200" : "border-slate-800/50"}`}>
-      {/* Header row */}
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="flex min-h-12 w-full items-center justify-between"
-      >
-        <div className="flex items-center gap-3">
-          <p className={`text-[10px] font-bold uppercase tracking-[0.22em] ${light ? "text-slate-600" : "text-slate-400"}`}>My Reading List</p>
-          {list.length > 0 && (
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${light ? "bg-slate-200 text-slate-700" : "bg-slate-800 text-slate-400"}`}>
-              {list.length}
-            </span>
-          )}
-        </div>
-        <svg
-          viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}
-          className={`h-4 w-4 transition-transform ${light ? "text-slate-600" : "text-slate-500"} ${open ? "rotate-180" : ""}`}
+    <section className={standalone ? "" : `border-b py-8 ${light ? "border-slate-200" : "border-slate-800/50"}`}>
+      {standalone ? (
+        <header className="mb-6">
+          <h1 className={`text-3xl font-bold tracking-tight ${heading}`}>My Reading List</h1>
+          <p className={`mt-2 text-sm ${body}`}>Books you have saved on this device.</p>
+        </header>
+      ) : (
+        <button
+          onClick={() => setOpen((value) => !value)}
+          className="flex min-h-12 w-full items-center justify-between"
         >
-          <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
+          <div className="flex items-center gap-3">
+            <p className={`text-[10px] font-bold uppercase tracking-[0.22em] ${light ? "text-slate-600" : "text-slate-400"}`}>My Reading List</p>
+            {list.length > 0 && (
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${light ? "bg-slate-200 text-slate-700" : "bg-slate-800 text-slate-400"}`}>
+                {list.length}
+              </span>
+            )}
+          </div>
+          <svg
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}
+            className={`h-4 w-4 transition-transform ${light ? "text-slate-600" : "text-slate-500"} ${open ? "rotate-180" : ""}`}
+          >
+            <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      )}
 
       {open && (
         <div className="mt-5">
@@ -110,7 +124,7 @@ export default function MyListPanel({ colorMode }: { colorMode: "dark" | "light"
                     <button
                       onClick={() => handleRemove(entry.slug)}
                       aria-label="Remove from list"
-                      className="ml-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-800 hover:text-slate-400"
+                      className="ml-1 flex min-h-12 min-w-12 flex-shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-slate-800 hover:text-slate-400"
                     >
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} className="h-4 w-4">
                         <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />

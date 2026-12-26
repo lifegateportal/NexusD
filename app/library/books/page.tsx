@@ -1,3 +1,4 @@
+import Link from "next/link";
 import LibraryGrid from "../LibraryGrid";
 import LibraryNav from "../LibraryNav";
 import { readLibraryBranding } from "@/lib/library-branding-store";
@@ -35,6 +36,12 @@ export default async function LibraryBooksPage() {
           <p className={`mt-2 text-sm leading-relaxed ${light ? "text-slate-600" : "text-slate-400"}`}>
             Browse and search all published books in the library.
           </p>
+          <Link
+            href="/library/my-list"
+            className={`mt-4 inline-flex min-h-12 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-cyan-800" : "border-slate-700 text-cyan-300"}`}
+          >
+            My List
+          </Link>
         </header>
 
         {books.length ? (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   isInReadingList,
   toggleReadingList,
@@ -29,22 +30,31 @@ export default function ReadingListButton({
   }
 
   return (
-    <button
-      onClick={handleToggle}
-      aria-label={saved ? "Remove from reading list" : "Add to reading list"}
-      className={`inline-flex min-h-14 min-w-[48px] items-center gap-2.5 rounded-2xl border px-6 text-base font-semibold transition active:scale-[0.97]
-        ${saved
-          ? "border-slate-600 bg-slate-800 text-slate-300 hover:border-slate-500 hover:bg-slate-700"
-          : "border-slate-700/60 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:bg-slate-800"
-        }`}
-    >
-      {/* Bookmark icon */}
-      <svg viewBox="0 0 24 24" className="h-5 w-5 flex-shrink-0" fill={saved ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.75}>
-        <path d="M5 3h14a1 1 0 011 1v17l-8-4-8 4V4a1 1 0 011-1z" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      <span className="hidden sm:inline">
-        {flash ? (saved ? "Saved!" : "Removed") : saved ? "In My List" : "Save to List"}
-      </span>
-    </button>
+    <>
+      <button
+        onClick={handleToggle}
+        aria-label={saved ? "Remove from reading list" : "Add to reading list"}
+        className={`inline-flex min-h-14 min-w-[48px] items-center gap-2.5 rounded-2xl border px-6 text-base font-semibold transition active:scale-[0.97]
+          ${saved
+            ? "border-slate-600 bg-slate-800 text-slate-300 hover:border-slate-500 hover:bg-slate-700"
+            : "border-slate-700/60 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:bg-slate-800"
+          }`}
+      >
+        <svg viewBox="0 0 24 24" className="h-5 w-5 flex-shrink-0" fill={saved ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.75}>
+          <path d="M5 3h14a1 1 0 011 1v17l-8-4-8 4V4a1 1 0 011-1z" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span className="hidden sm:inline">
+          {flash ? (saved ? "Saved!" : "Removed") : saved ? "In My List" : "Save to List"}
+        </span>
+      </button>
+      {saved && (
+        <Link
+          href="/library/my-list"
+          className="inline-flex min-h-14 items-center rounded-2xl border border-slate-700/60 bg-slate-900/60 px-5 text-sm font-semibold text-cyan-300 transition hover:border-slate-600 hover:bg-slate-800"
+        >
+          View My List
+        </Link>
+      )}
+    </>
   );
 }

@@ -2,6 +2,7 @@ import Link from "next/link";
 import LibraryHero from "./LibraryHero";
 import LibraryNav from "./LibraryNav";
 import LibraryGrid, { LibraryBookCard } from "./LibraryGrid";
+import { ACCENT_TEXT, MusicCard, SermonCard, ShortCard } from "./LibraryMediaCards";
 import MyListPanel from "./MyListPanel";
 import ContinueReadingSection from "./ContinueReadingSection";
 import CommunityFeedback from "./CommunityFeedback";
@@ -18,14 +19,6 @@ type TopicResource =
   | { kind: "video"; item: LibraryVideo }
   | { kind: "pastoralAnswer"; item: PublicPastoralAnswer };
 type ResolvedTopicCollection = Omit<LibraryBranding["topicCollections"][number], "resources"> & { resources: TopicResource[] };
-
-const ACCENT_TEXT: Record<LibraryBranding["accentColor"], string> = {
-  amber: "text-amber-400",
-  cyan: "text-cyan-400",
-  emerald: "text-emerald-400",
-  rose: "text-rose-400",
-  violet: "text-violet-400",
-};
 
 const FEATURED_ROW_CLASS = "flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-3 [scrollbar-width:thin]";
 
@@ -130,81 +123,6 @@ function resolveTopicCollections(
     }
     return { ...collection, resources };
   }).filter((collection) => collection.resources.length > 0);
-}
-
-function SermonCard({ video, light, accentColor }: { video: LibraryVideo; light: boolean; accentColor: LibraryBranding["accentColor"] }) {
-  return (
-    <Link
-      href={`/library/videos/${encodeURIComponent(video.videoId)}`}
-      className={`group w-[78vw] max-w-[320px] shrink-0 snap-start overflow-hidden rounded-2xl border transition-colors ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
-    >
-      <div className="relative aspect-video overflow-hidden bg-slate-900">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={`https://i.ytimg.com/vi/${encodeURIComponent(video.videoId)}/hqdefault.jpg`}
-          alt=""
-          loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-        />
-        <span className="absolute bottom-3 left-3 rounded-full bg-black/75 px-3 py-1 text-xs font-semibold text-white">
-          Watch sermon
-        </span>
-      </div>
-      <div className="p-4">
-        <h3 className={`line-clamp-2 text-base font-semibold leading-snug ${light ? "text-slate-900" : "text-slate-100"}`}>{video.title}</h3>
-        <p className={`mt-2 text-xs ${ACCENT_TEXT[accentColor]}`}>
-          {video.playlists.length ? video.playlists.join(" · ") : "Sermon"}
-        </p>
-      </div>
-    </Link>
-  );
-}
-
-function MusicCard({ video, light, accentColor }: { video: LibraryVideo; light: boolean; accentColor: LibraryBranding["accentColor"] }) {
-  return (
-    <Link
-      href={`/library/music/${encodeURIComponent(video.videoId)}`}
-      className={`group w-[78vw] max-w-[320px] shrink-0 snap-start overflow-hidden rounded-2xl border transition-colors ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
-    >
-      <div className="relative aspect-video overflow-hidden bg-slate-900">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={`https://i.ytimg.com/vi/${encodeURIComponent(video.videoId)}/hqdefault.jpg`}
-          alt=""
-          loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-        />
-        <span className="absolute bottom-3 left-3 rounded-full bg-black/75 px-3 py-1 text-xs font-semibold text-white">Play music</span>
-      </div>
-      <div className="p-4">
-        <h3 className={`line-clamp-2 text-base font-semibold leading-snug ${light ? "text-slate-900" : "text-slate-100"}`}>{video.title}</h3>
-        <p className={`mt-2 text-xs ${ACCENT_TEXT[accentColor]}`}>Music video</p>
-      </div>
-    </Link>
-  );
-}
-
-function ShortCard({ short, light, accentColor }: { short: PublicShort; light: boolean; accentColor: LibraryBranding["accentColor"] }) {
-  return (
-    <Link
-      href={`/library/shorts/${encodeURIComponent(short.slug)}`}
-      className={`group w-[48vw] max-w-[190px] shrink-0 snap-start overflow-hidden rounded-2xl border transition-colors ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
-    >
-      <div className="relative aspect-[9/16] min-h-48 overflow-hidden bg-slate-900">
-        {short.thumbnailUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={short.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-        ) : (
-          <div className="flex h-full items-center justify-center text-4xl text-white/50" aria-hidden>▶</div>
-        )}
-        <span className="absolute bottom-3 left-3 rounded-full bg-black/75 px-3 py-1 text-xs font-semibold text-white">Watch short</span>
-      </div>
-      <div className="p-4">
-        <h3 className={`line-clamp-2 text-base font-semibold leading-snug ${light ? "text-slate-900" : "text-slate-100"}`}>{short.title}</h3>
-        <p className={`mt-2 text-xs ${ACCENT_TEXT[accentColor]}`}>{short.sourceType === "youtube" ? "Short teaching" : "Video short"}</p>
-      </div>
-    </Link>
-  );
 }
 
 function TopicResourceCard({
