@@ -119,6 +119,8 @@ export default function ShortsPlayer({
   } | null>(null);
   const timeCallbackRef = useRef(onTimeChange);
   const dragRef = useRef<{ x: number; y: number; clientX: number; clientY: number; width: number; height: number } | null>(null);
+  const playbackPointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastPlaybackTapRef = useRef<{ at: number; side: "backward" | "forward" } | null>(null);
   const [currentTime, setCurrentTime] = useState(project.startSeconds);
   const [duration, setDuration] = useState(project.endSeconds);
   const [playing, setPlaying] = useState(false);
@@ -128,6 +130,7 @@ export default function ShortsPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [shareStatus, setShareStatus] = useState("");
   const [shareError, setShareError] = useState("");
+  const [seekFeedback, setSeekFeedback] = useState<{ side: "backward" | "forward" } | null>(null);
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
   const projectBoundsRef = useRef({
@@ -138,6 +141,12 @@ export default function ShortsPlayer({
     startSeconds: project.startSeconds,
     endSeconds: project.endSeconds,
   };
+
+  useEffect(() => {
+    if (!seekFeedback) return;
+    const timer = window.setTimeout(() => setSeekFeedback(null), 800);
+    return () => window.clearTimeout(timer);
+  }, [seekFeedback]);
 
   timeCallbackRef.current = onTimeChange;
   transcriptCutsRef.current = project.source.type === "upload"
@@ -534,6 +543,32 @@ export default function ShortsPlayer({
     syncAuxiliaryMedia(bounded, playing);
     if (project.source.type === "youtube") youtubePlayerRef.current?.seekTo(bounded, true);
     else if (videoRef.current) videoRef.current.currentTime = bounded;
+  }
+
+  function handlePlaybackPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (editable || captureMode || !sourceReady) return;
+    playbackPointerStartRef.current = { x: event.clientX, y: event.clientY };
+  }
+
+  function handlePlaybackPointerUp(event: PointerEvent<HTMLDivElement>) {
+    const start = playbackPointerStartRef.current;
+    playbackPointerStartRef.current = null;
+    if (editable || captureMode || !sourceReady || !start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 24) {
+      lastPlaybackTapRef.current = null;
+      return;
+    }
+
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const side = event.clientX < bounds.left + bounds.width / 2 ? "backward" : "forward";
+    const now = Date.now();
+    const previousTap = lastPlaybackTapRef.current;
+    if (previousTap && now - previousTap.at <= 320 && previousTap.side === side) {
+      lastPlaybackTapRef.current = null;
+      seek(currentTimeRef.current + (side === "forward" ? 10 : -10));
+      setSeekFeedback({ side });
+      return;
+    }
+    lastPlaybackTapRef.current = { at: now, side };
   }
 
   function togglePlayback() {
@@ -1062,6 +1097,29 @@ export default function ShortsPlayer({
               </div>
             );
           })}
+          {!editable && !captureMode && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 z-[60] touch-pan-y bg-transparent"
+              onPointerDown={handlePlaybackPointerDown}
+              onPointerUp={handlePlaybackPointerUp}
+              onPointerCancel={() => {
+                playbackPointerStartRef.current = null;
+                lastPlaybackTapRef.current = null;
+              }}
+            />
+          )}
+          {seekFeedback && !captureMode && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`pointer-events-none absolute inset-y-0 z-[70] flex w-1/3 items-center ${seekFeedback.side === "backward" ? "left-0 justify-start pl-4" : "right-0 justify-end pr-4"}`}
+            >
+              <span className="rounded-full bg-black/80 px-4 py-2 text-sm font-bold text-white">
+                {seekFeedback.side === "backward" ? "-10s" : "+10s"}
+              </span>
+            </div>
+          )}
           {!isFullscreen && !editable && !hasStarted && (project.thumbnailUrl || captureMode) && (
             <button
               type="button"
@@ -1080,17 +1138,6 @@ export default function ShortsPlayer({
               </span>
             </button>
           )}
-          {!captureMode && isFullscreen && (
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                void toggleFullscreen();
-              }}
-              aria-label="Tap to exit fullscreen"
-              className="absolute inset-0 z-[180] cursor-default bg-transparent"
-            />
-          )}
           {!captureMode && !isFullscreen && (
             <button
               type="button"
@@ -1105,6 +1152,19 @@ export default function ShortsPlayer({
               className="absolute right-2 top-2 z-[200] flex min-h-12 min-w-12 items-center justify-center rounded-lg bg-black/75 px-3 text-xs font-semibold text-white disabled:opacity-40"
             >
               {editable ? "Clean view" : "Expand"}
+            </button>
+          )}
+          {!captureMode && isFullscreen && (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                void toggleFullscreen();
+              }}
+              aria-label="Exit fullscreen"
+              className="absolute right-2 top-2 z-[200] flex min-h-12 min-w-12 items-center justify-center rounded-lg bg-black/75 px-3 text-xs font-semibold text-white"
+            >
+              Exit
             </button>
           )}
           {showErrors && playerError && (

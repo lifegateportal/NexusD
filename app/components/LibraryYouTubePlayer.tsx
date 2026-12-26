@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { loadYouTubeApi } from "@/lib/youtube-iframe-api";
 import type { YouTubePlayerInstance } from "@/lib/youtube-iframe-api";
 
@@ -38,6 +39,8 @@ export default function LibraryYouTubePlayer({
   const boundsRef = useRef({ startSeconds, endSeconds, initialTimeSeconds, editing });
   const seekingRef = useRef(false);
   const controlsTimeoutRef = useRef<number | undefined>(undefined);
+  const gestureStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastGestureTapRef = useRef<{ at: number; side: "backward" | "forward" } | null>(null);
   const fallbackScrollYRef = useRef<number | null>(null);
   const playerDebugEnabledRef = useRef(false);
   const [ready, setReady] = useState(false);
@@ -47,10 +50,17 @@ export default function LibraryYouTubePlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [error, setError] = useState("");
+  const [seekFeedback, setSeekFeedback] = useState<{ side: "backward" | "forward" } | null>(null);
   const [playerDebugEnabled, setPlayerDebugEnabled] = useState(false);
   const [playerDebugSnapshot, setPlayerDebugSnapshot] = useState("");
 
   boundsRef.current = { startSeconds, endSeconds, initialTimeSeconds, editing };
+
+  useEffect(() => {
+    if (!seekFeedback) return;
+    const timer = window.setTimeout(() => setSeekFeedback(null), 800);
+    return () => window.clearTimeout(timer);
+  }, [seekFeedback]);
 
   useEffect(() => {
     const enabled = new URLSearchParams(window.location.search).get("player-debug") === "1";
@@ -255,6 +265,34 @@ export default function LibraryYouTubePlayer({
     playerRef.current?.seekTo(bounded, true);
   }
 
+  function handleGesturePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (editing || !ready) return;
+    gestureStartRef.current = { x: event.clientX, y: event.clientY };
+  }
+
+  function handleGesturePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = gestureStartRef.current;
+    gestureStartRef.current = null;
+    if (editing || !ready || !start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 24) {
+      lastGestureTapRef.current = null;
+      return;
+    }
+
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const side = event.clientX < bounds.left + bounds.width / 2 ? "backward" : "forward";
+    const now = Date.now();
+    const previousTap = lastGestureTapRef.current;
+    if (previousTap && now - previousTap.at <= 320 && previousTap.side === side) {
+      lastGestureTapRef.current = null;
+      const playerTime = playerRef.current?.getCurrentTime();
+      const baseTime = playerTime !== undefined && Number.isFinite(playerTime) ? playerTime : currentTime;
+      seek(baseTime + (side === "forward" ? 10 : -10));
+      setSeekFeedback({ side });
+      return;
+    }
+    lastGestureTapRef.current = { at: now, side };
+  }
+
   function togglePlayback() {
     const player = playerRef.current;
     if (!player || !ready) return;
@@ -343,22 +381,45 @@ export default function LibraryYouTubePlayer({
           : undefined}
       >
         <div ref={playerHostRef} className="absolute inset-0 h-full w-full" />
+        {!editing && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 z-10 touch-pan-y bg-transparent"
+            onPointerDown={handleGesturePointerDown}
+            onPointerUp={handleGesturePointerUp}
+            onPointerCancel={() => {
+              gestureStartRef.current = null;
+              lastGestureTapRef.current = null;
+            }}
+          />
+        )}
         {!ready && !error && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/70 text-sm text-white">
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 text-sm text-white">
             Loading video…
           </div>
         )}
         {error && (
-          <p role="alert" className="absolute inset-x-2 top-2 rounded-lg bg-rose-950/90 p-3 text-xs text-rose-100">
+          <p role="alert" className="absolute inset-x-2 top-2 z-20 rounded-lg bg-rose-950/90 p-3 text-xs text-rose-100">
             {error}
           </p>
+        )}
+        {seekFeedback && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`pointer-events-none absolute inset-y-0 z-20 flex w-1/3 items-center ${seekFeedback.side === "backward" ? "left-0 justify-start pl-4" : "right-0 justify-end pr-4"}`}
+          >
+            <span className="rounded-full bg-black/80 px-4 py-2 text-sm font-bold text-white">
+              {seekFeedback.side === "backward" ? "-10s" : "+10s"}
+            </span>
+          </div>
         )}
         {playerDebugEnabled && (
           <pre className={`max-h-48 max-w-[min(95vw,34rem)] overflow-auto whitespace-pre-wrap break-all rounded-lg bg-black/90 p-2 text-[10px] leading-4 text-emerald-200 ${isFullscreen ? "fixed left-2 top-2 z-[200]" : "mt-2"}`}>
             {playerDebugSnapshot || "Waiting for player measurements…"}
           </pre>
         )}
-        <div className="absolute right-2 top-2 flex gap-2">
+        <div className="absolute right-2 top-2 z-30 flex gap-2">
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
@@ -383,8 +444,14 @@ export default function LibraryYouTubePlayer({
           <button
             type="button"
             onClick={revealControls}
+            onPointerDown={handleGesturePointerDown}
+            onPointerUp={handleGesturePointerUp}
+            onPointerCancel={() => {
+              gestureStartRef.current = null;
+              lastGestureTapRef.current = null;
+            }}
             aria-label="Show video controls"
-            className="absolute inset-0 z-10 bg-transparent"
+            className="absolute inset-0 z-40 bg-transparent"
           />
         )}
       </div>

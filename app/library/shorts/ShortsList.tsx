@@ -68,6 +68,7 @@ function ShortCard({ short }: { short: Short }) {
     <Link
       ref={cardRef}
       href={`/library/shorts/${short.slug}`}
+      aria-label={`Watch short ${short.title}`}
       className="relative block aspect-[9/16] min-h-48 overflow-hidden rounded-xl border border-slate-800 bg-gradient-to-br from-slate-800 via-slate-900 to-cyan-950"
     >
       {thumbnailUrl && (
@@ -99,8 +100,8 @@ function ShortCard({ short }: { short: Short }) {
           Duration unavailable
         </span>
       ) : null}
-      <span className="absolute left-1/2 top-1/2 flex h-12 min-w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/70 px-3 text-xs font-bold text-white">
-        Play
+      <span aria-hidden className="absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/70 text-white shadow-lg">
+        <svg viewBox="0 0 24 24" className="h-6 w-6 fill-current"><path d="M8 5v14l11-7z" /></svg>
       </span>
       <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent p-3 pt-16">
         <span className="line-clamp-2 block text-sm font-bold leading-snug text-white sm:text-base">
