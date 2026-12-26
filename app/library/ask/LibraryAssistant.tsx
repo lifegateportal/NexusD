@@ -284,7 +284,11 @@ function SourceCards({
   );
 }
 
-export default function LibraryAssistant() {
+export default function LibraryAssistant({
+  includeAdvancedTools = false,
+}: {
+  includeAdvancedTools?: boolean;
+} = {}) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
@@ -307,6 +311,7 @@ export default function LibraryAssistant() {
   const [videoToolsOpen, setVideoToolsOpen] = useState(false);
   const [libraryVideos, setLibraryVideos] = useState<LibraryVideo[]>([]);
   const [selectedVideoId, setSelectedVideoId] = useState("");
+  const [videoSearch, setVideoSearch] = useState("");
   const [videoCatalogLoading, setVideoCatalogLoading] = useState(false);
   const [videoCatalogLoaded, setVideoCatalogLoaded] = useState(false);
   const [videoPreview, setVideoPreview] = useState<{ videoId: string; title: string; startSeconds: number; key: number } | null>(null);
@@ -321,6 +326,13 @@ export default function LibraryAssistant() {
   const selectedChapter = chaptersInSelectedBook.find(
     (chapter) => String(chapter.chapterNumber) === selectedChapterNumber,
   ) ?? null;
+  const selectedVideo = libraryVideos.find((video) => video.videoId === selectedVideoId) ?? null;
+  const matchingLibraryVideos = useMemo(() => {
+    const query = videoSearch.trim().toLocaleLowerCase();
+    return libraryVideos.filter((video) =>
+      !query || `${video.title} ${video.playlists.join(" ")}`.toLocaleLowerCase().includes(query),
+    );
+  }, [libraryVideos, videoSearch]);
 
   useEffect(() => {
     const scrollArea = chatScrollAreaRef.current;
@@ -486,7 +498,7 @@ export default function LibraryAssistant() {
       const parsed = LibraryVideoCatalogSchema.safeParse(body);
       if (!parsed.success) throw new Error("The published video list has an invalid format.");
       setLibraryVideos(parsed.data.videos);
-      setSelectedVideoId(parsed.data.videos[0]?.videoId ?? "");
+      setSelectedVideoId("");
       setVideoCatalogLoaded(true);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Published video list could not be loaded.");
@@ -618,7 +630,7 @@ export default function LibraryAssistant() {
   }
 
   function showFullVideoTranscript() {
-    const video = libraryVideos.find((item) => item.videoId === selectedVideoId);
+    const video = selectedVideo;
     if (!video) {
       setError("Choose a published video first.");
       return;
@@ -627,7 +639,7 @@ export default function LibraryAssistant() {
   }
 
   function createVideoTeachingOutline() {
-    const video = libraryVideos.find((item) => item.videoId === selectedVideoId);
+    const video = selectedVideo;
     if (!video) {
       setError("Choose a published video first.");
       return;
@@ -720,14 +732,25 @@ export default function LibraryAssistant() {
           >
             + New chat
           </button>
-          <button
-            type="button"
-            onClick={() => setToolsOpen((open) => !open)}
-            aria-expanded={toolsOpen}
-            className="min-h-12 rounded-xl border border-slate-700 px-2 text-xs font-semibold text-slate-200"
-          >
-            {toolsOpen ? "Close tools" : "Tools"}
-          </button>
+          {includeAdvancedTools ? (
+            <button
+              type="button"
+              onClick={() => setToolsOpen((open) => !open)}
+              aria-expanded={toolsOpen}
+              className="min-h-12 rounded-xl border border-slate-700 px-2 text-xs font-semibold text-slate-200"
+            >
+              {toolsOpen ? "Close tools" : "Tools"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((open) => !open)}
+              aria-expanded={historyOpen}
+              className="min-h-12 rounded-xl border border-slate-700 px-2 text-xs font-semibold text-slate-200"
+            >
+              Saved chats
+            </button>
+          )}
           <label>
             <span className="sr-only">Search scope</span>
             <select
@@ -736,8 +759,8 @@ export default function LibraryAssistant() {
               className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-900 px-1 text-base font-semibold text-slate-200"
             >
               <option value="all">All</option>
-              <option value="books">Books</option>
               <option value="videos">Sermons</option>
+              <option value="books">Books</option>
             </select>
           </label>
         </div>
@@ -758,14 +781,16 @@ export default function LibraryAssistant() {
           >
             Saved chats ({conversations.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setToolsOpen((open) => !open)}
-            className="min-h-12 min-w-fit whitespace-nowrap rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200"
-            aria-expanded={toolsOpen}
-          >
-            {toolsOpen ? "Close tools" : "Tools"}
-          </button>
+          {includeAdvancedTools && (
+            <button
+              type="button"
+              onClick={() => setToolsOpen((open) => !open)}
+              className="min-h-12 min-w-fit whitespace-nowrap rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200"
+              aria-expanded={toolsOpen}
+            >
+              {toolsOpen ? "Close tools" : "Tools"}
+            </button>
+          )}
           <label className="flex min-w-0 items-center gap-2">
             <span className="text-xs font-semibold text-slate-400">Search</span>
             <select
@@ -773,9 +798,9 @@ export default function LibraryAssistant() {
               onChange={(event) => setScope(event.target.value as SearchScope)}
               className="min-h-12 max-w-40 rounded-xl border border-slate-700 bg-slate-900 px-3 text-base font-semibold text-slate-200"
             >
-              <option value="all">All library</option>
-              <option value="books">Books</option>
+              <option value="all">All</option>
               <option value="videos">Sermons</option>
+              <option value="books">Books</option>
             </select>
           </label>
           <span className="ml-auto text-xs text-emerald-400" role="status">
@@ -811,46 +836,104 @@ export default function LibraryAssistant() {
                 aria-expanded={videoToolsOpen}
                 className="col-span-2 min-h-12 rounded-xl border border-cyan-800 px-3 text-sm font-semibold text-cyan-200 lg:col-span-1"
               >
-                Video sermon transcript & outline
+                Sermon transcript & outline
               </button>
             </div>
           </div>
         )}
-        {videoToolsOpen && (
-          <div className="mt-3 grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-            <label>
-              <span className="sr-only">Choose a published video</span>
-              <select
-                value={selectedVideoId}
-                onChange={(event) => setSelectedVideoId(event.target.value)}
+        {includeAdvancedTools && videoToolsOpen && (
+          <section aria-labelledby="video-tools-heading" className="mt-3 space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 id="video-tools-heading" className="text-sm font-bold text-white">Choose a sermon</h3>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                  Search by title or playlist, then select a sermon for its transcript or outline.
+                </p>
+              </div>
+              {libraryVideos.length > 0 && (
+                <span className="text-xs text-slate-400">{libraryVideos.length} published sermons</span>
+              )}
+            </div>
+            <label className="block">
+              <span className="mb-1 block text-sm font-medium text-slate-300">Search sermons</span>
+              <input
+                type="search"
+                value={videoSearch}
+                onChange={(event) => setVideoSearch(event.target.value)}
+                placeholder="Enter a sermon title or playlist"
                 disabled={videoCatalogLoading || libraryVideos.length === 0 || busy}
-                className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white disabled:opacity-60"
-              >
-                <option value="">
-                  {videoCatalogLoading ? "Loading published videos…" : libraryVideos.length ? "Choose a video" : "No published videos"}
-                </option>
-                {libraryVideos.map((video) => (
-                  <option key={video.videoId} value={video.videoId}>{video.title}</option>
-                ))}
-              </select>
+                className="min-h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white placeholder:text-slate-500 disabled:opacity-60"
+              />
             </label>
-            <button
-              type="button"
-              onClick={showFullVideoTranscript}
-              disabled={busy || !selectedVideoId || videoCatalogLoading}
-              className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
-            >
-              Extract sermon transcript
-            </button>
-            <button
-              type="button"
-              onClick={createVideoTeachingOutline}
-              disabled={busy || !selectedVideoId || videoCatalogLoading}
-              className="min-h-12 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
-            >
-              Create video outline
-            </button>
-          </div>
+            {videoCatalogLoading ? (
+              <p role="status" className="rounded-lg border border-slate-800 p-3 text-sm text-slate-400">
+                Loading published sermons…
+              </p>
+            ) : libraryVideos.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-700 p-3 text-sm text-slate-400">
+                No published sermons are available.
+              </p>
+            ) : (
+              <>
+                <div role="group" aria-label="Published sermons" className="max-h-56 space-y-2 overflow-y-auto overscroll-contain">
+                  {matchingLibraryVideos.length > 0 ? matchingLibraryVideos.map((video) => {
+                    const selected = video.videoId === selectedVideoId;
+                    return (
+                      <button
+                        key={video.videoId}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setSelectedVideoId(video.videoId)}
+                        disabled={busy}
+                        className={`flex min-h-12 w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left disabled:opacity-60 ${
+                          selected
+                            ? "border-cyan-500 bg-cyan-950/50 text-white"
+                            : "border-slate-700 bg-slate-950/70 text-slate-200"
+                        }`}
+                      >
+                        <span className="min-w-0">
+                          <span className="block line-clamp-2 text-sm font-semibold">{video.title}</span>
+                          <span className="mt-1 block line-clamp-1 text-xs text-slate-400">
+                            {video.playlists.join(" · ") || "Sermon"}
+                          </span>
+                        </span>
+                        <span aria-hidden="true" className={`h-4 w-4 shrink-0 rounded-full border ${
+                          selected ? "border-cyan-300 bg-cyan-300 ring-2 ring-cyan-300/20" : "border-slate-500"
+                        }`} />
+                      </button>
+                    );
+                  }) : (
+                    <p className="rounded-lg border border-dashed border-slate-700 p-3 text-sm text-slate-400">
+                      No sermons match that search.
+                    </p>
+                  )}
+                </div>
+                <div className="grid gap-3 border-t border-slate-800 pt-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                  <p role="status" className="min-w-0 text-sm text-slate-300">
+                    {selectedVideo ? `Selected: ${selectedVideo.title}` : "Select a sermon to continue."}
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={showFullVideoTranscript}
+                      disabled={busy || !selectedVideo || videoCatalogLoading}
+                      className="min-h-12 rounded-xl border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
+                    >
+                      Get transcript
+                    </button>
+                    <button
+                      type="button"
+                      onClick={createVideoTeachingOutline}
+                      disabled={busy || !selectedVideo || videoCatalogLoading}
+                      className="min-h-12 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-50"
+                    >
+                      Create outline
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
         )}
         {historyOpen && (
           <div className="mt-3 max-h-56 space-y-2 overflow-y-auto rounded-xl border border-slate-800 bg-slate-900/40 p-2">
@@ -900,7 +983,7 @@ export default function LibraryAssistant() {
           </div>
         )}
         {storageError && <p role="alert" className="mt-2 text-xs text-rose-300">{storageError}</p>}
-        {outlinePickerOpen && (
+        {includeAdvancedTools && outlinePickerOpen && (
           <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-900/70 p-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
             <label htmlFor="library-book-context" className="min-w-0">
               <span className="mb-1 block text-xs font-semibold text-slate-400">1. Choose a book</span>

@@ -50,6 +50,12 @@ export default function DirectorLibraryWorkspace({
               Library Traffic
             </Link>
             <Link
+              href="/ebook/library/ask"
+              className="ml-3 mt-4 inline-flex min-h-12 items-center rounded-xl border border-cyan-700 px-4 text-sm font-semibold text-cyan-100"
+            >
+              Ask Library
+            </Link>
+            <Link
               href="/library/contact"
               target="_blank"
               rel="noreferrer"
