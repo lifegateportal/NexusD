@@ -73,12 +73,9 @@ export default function LibraryMusicManager({ musicVideoDisplayOrder }: { musicV
                 </span>
               </Link>
               <div className="p-4">
-                <Link href={`/library/music/${encodeURIComponent(video.videoId)}`} className="font-semibold leading-snug text-white hover:text-cyan-300">
+                <Link href={`/library/music/${encodeURIComponent(video.videoId)}`} className="font-semibold leading-snug text-white hover:text-white">
                   <h2 className="break-words">{video.title}</h2>
                 </Link>
-                <a href={video.youtubeUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-12 items-center text-xs font-semibold text-cyan-300">
-                  Open on YouTube
-                </a>
               </div>
             </li>
           ))}

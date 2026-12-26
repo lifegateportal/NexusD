@@ -4,12 +4,19 @@ import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { LibraryVideoCatalogSchema } from "@/lib/schemas/library-video";
 import { formatVideoDuration } from "@/lib/video-duration";
+import { ACCENT_TEXT } from "../LibraryMediaCards";
 import Link from "next/link";
 
 type Video = z.infer<typeof LibraryVideoCatalogSchema>["videos"][number];
 const ErrorSchema = z.object({ error: z.string() });
 
-export default function LibraryVideoManager({ videoDisplayOrder }: { videoDisplayOrder: string[] }) {
+export default function LibraryVideoManager({
+  videoDisplayOrder,
+  accentColor,
+}: {
+  videoDisplayOrder: string[];
+  accentColor: keyof typeof ACCENT_TEXT;
+}) {
   const [videos, setVideos] = useState<Video[]>([]);
   const [playlistNameOrder, setPlaylistNameOrder] = useState<string[]>([]);
   const [playlistOrders, setPlaylistOrders] = useState<Record<string, string[]>>({});
@@ -160,21 +167,13 @@ export default function LibraryVideoManager({ videoDisplayOrder }: { videoDispla
                   )}
                 </Link>
                 <div className="p-4">
-                  <Link href={`/library/videos/${encodeURIComponent(video.videoId)}`} className="font-semibold leading-snug text-white hover:text-cyan-300">
+                  <Link href={`/library/videos/${encodeURIComponent(video.videoId)}`} className="font-semibold leading-snug text-slate-100 hover:text-white">
                     <h2>{video.title}</h2>
                   </Link>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-slate-500">
+                  <div className="mt-3">
+                    <span className={`text-xs ${ACCENT_TEXT[accentColor]}`}>
                       {video.playlists.join(" · ") || "Approved for transcript search"}
                     </span>
-                    <a
-                      href={video.youtubeUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex min-h-12 items-center rounded-lg px-3 text-xs font-semibold text-cyan-300"
-                    >
-                      Open on YouTube
-                    </a>
                   </div>
                 </div>
               </li>
