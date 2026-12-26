@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { PublicShortCatalogSchema, ShortProjectSchema } from "@/lib/schemas/video-short";
+import { PublicShortCatalogSchema } from "@/lib/schemas/video-short";
+import { fetchPublicShortProject, getShortDuration } from "@/lib/shorts-client";
 import { getShortThumbnailUrl } from "@/lib/short-video-utils";
+import { formatVideoDuration } from "@/lib/video-duration";
 
 const ErrorSchema = z.object({ error: z.string() });
 type Short = z.infer<typeof PublicShortCatalogSchema>["shorts"][number];
@@ -13,46 +15,54 @@ function ShortCard({ short }: { short: Short }) {
   const cardRef = useRef<HTMLAnchorElement>(null);
   const [thumbnailUrl, setThumbnailUrl] = useState(short.thumbnailUrl);
   const [thumbnailError, setThumbnailError] = useState("");
+  const [durationSeconds, setDurationSeconds] = useState(short.durationSeconds);
+  const [durationError, setDurationError] = useState("");
 
   useEffect(() => {
-    if (thumbnailUrl || thumbnailError || short.sourceType !== "youtube") return;
+    const needsDuration = durationSeconds === undefined && !durationError;
+    const needsThumbnail = !thumbnailUrl && !thumbnailError && short.sourceType === "youtube";
+    if (!needsDuration && !needsThumbnail) return;
     const card = cardRef.current;
     if (!card) return;
     let active = true;
     let observer: IntersectionObserver | null = null;
-    const loadThumbnail = async () => {
+    const controller = new AbortController();
+    const loadShortDetails = async () => {
       try {
-        const response = await fetch(`/api/library/shorts/${encodeURIComponent(short.slug)}`);
-        if (!response.ok) throw new Error(`Thumbnail request failed (HTTP ${response.status}).`);
-        const body: unknown = await response.json();
-        const parsed = ShortProjectSchema.safeParse(body);
-        if (!parsed.success) throw new Error("The published short has an invalid format.");
-        const thumbnail = getShortThumbnailUrl(parsed.data);
-        if (active && thumbnail) setThumbnailUrl(thumbnail);
-        else if (active) setThumbnailError("No thumbnail is available for this short.");
+        const project = await fetchPublicShortProject(short.slug, controller.signal);
+        const duration = getShortDuration(project);
+        if (active && needsDuration) setDurationSeconds(duration);
+        if (active && needsThumbnail) {
+          const thumbnail = getShortThumbnailUrl(project);
+          if (thumbnail) setThumbnailUrl(thumbnail);
+          else setThumbnailError("No thumbnail is available for this short.");
+        }
       } catch (error: unknown) {
         if (active) {
-          setThumbnailError(error instanceof Error ? error.message : "Could not load this thumbnail.");
+          const message = error instanceof Error ? error.message : "Could not load this short.";
+          if (needsDuration) setDurationError(message);
+          if (needsThumbnail) setThumbnailError(message);
         }
       }
     };
 
     if (typeof IntersectionObserver === "undefined") {
-      void loadThumbnail();
+      void loadShortDetails();
     } else {
       observer = new IntersectionObserver((entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         observer?.disconnect();
-        void loadThumbnail();
+        void loadShortDetails();
       }, { rootMargin: "300px" });
       observer.observe(card);
     }
 
     return () => {
       active = false;
+      controller.abort();
       observer?.disconnect();
     };
-  }, [short.slug, short.sourceType, thumbnailError, thumbnailUrl]);
+  }, [short.slug, short.sourceType, thumbnailError, thumbnailUrl, durationError, durationSeconds]);
 
   return (
     <Link
@@ -77,6 +87,18 @@ function ShortCard({ short }: { short: Short }) {
           Thumbnail unavailable: {thumbnailError}
         </span>
       )}
+      {durationSeconds !== undefined ? (
+        <span
+          aria-label={`Short duration ${formatVideoDuration(durationSeconds)}`}
+          className="absolute right-2 top-2 rounded bg-black/75 px-2 py-1 text-xs font-semibold tabular-nums text-white"
+        >
+          {formatVideoDuration(durationSeconds)}
+        </span>
+      ) : durationError ? (
+        <span role="status" className="absolute bottom-16 right-2 rounded bg-black/75 px-2 py-1 text-[10px] text-amber-100">
+          Duration unavailable
+        </span>
+      ) : null}
       <span className="absolute left-1/2 top-1/2 flex h-12 min-w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/70 px-3 text-xs font-bold text-white">
         Play
       </span>
@@ -126,9 +148,6 @@ export default function ShortsList() {
       <header className="border-b border-slate-800 pb-6">
         <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-400">PJDL</p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Video Shorts</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
-          Short clips with transcript-synced captions, published from Nexus Director.
-        </p>
       </header>
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-4 text-sm text-rose-200">{error}</p>}
       {loading ? (

@@ -801,7 +801,7 @@ export default function ShortsPlayer({
     <div className={captureMode || compactPreview || embedMode ? "flex h-full w-full flex-col items-center" : "w-full"}>
       <div
         ref={fullscreenContainerRef}
-        className={`relative touch-none overflow-hidden bg-black ${
+        className={`relative ${editable ? "touch-none" : "touch-pan-y"} overflow-hidden bg-black ${
           captureMode ? "h-full w-full rounded-none" :
           isFullscreen ? "flex items-center justify-center rounded-none" : "rounded-xl"
         } ${compactPreview ? "mx-auto shrink-0 w-[min(100%,var(--preview-width-mobile))] lg:w-[min(100%,var(--preview-width-desktop))]" : "w-full"} ${editable && !isFullscreen ? "cursor-move" : ""}`}

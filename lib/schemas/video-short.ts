@@ -394,6 +394,7 @@ export const PublishedShortProjectSchema = ShortProjectSchema.superRefine((proje
 export const ShortSummarySchema = z.object({
   slug: ShortSlugSchema,
   title: z.string().trim().min(1).max(120),
+  durationSeconds: z.number().finite().positive().max(3600).optional(),
   thumbnailUrl: z.string().url().optional(),
   sourceType: z.enum(["youtube", "upload"]),
   videoTitle: z.string().trim().max(200).optional(),

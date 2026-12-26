@@ -99,6 +99,7 @@ function summaryFor(project: ShortProject) {
   return {
     slug: project.slug,
     title: project.title,
+    durationSeconds: project.endSeconds - project.startSeconds,
     sourceType: project.source.type,
     ...(thumbnailUrl ? { thumbnailUrl } : {}),
     ...(project.source.type === "youtube" ? { videoTitle: project.source.videoTitle } : {}),
@@ -112,6 +113,7 @@ function publicSummaryFor(project: ShortProject) {
   return {
     slug: summary.slug,
     title: summary.title,
+    durationSeconds: summary.durationSeconds,
     sourceType: summary.sourceType,
     ...(summary.thumbnailUrl ? { thumbnailUrl: summary.thumbnailUrl } : {}),
     ...(summary.videoTitle ? { videoTitle: summary.videoTitle } : {}),

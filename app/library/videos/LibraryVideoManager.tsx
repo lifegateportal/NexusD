@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { z } from "zod";
 import { LibraryVideoCatalogSchema } from "@/lib/schemas/library-video";
+import { formatVideoDuration } from "@/lib/video-duration";
 import Link from "next/link";
 
 type Video = z.infer<typeof LibraryVideoCatalogSchema>["videos"][number];
@@ -87,9 +88,6 @@ export default function LibraryVideoManager({ videoDisplayOrder }: { videoDispla
         <div>
           <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-cyan-300">Watch · Listen · Learn</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">Sermons</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
-            Watch published sermons. Only approved timestamped transcripts are searchable by Ask the Library.
-          </p>
         </div>
         <div className="grid w-full gap-2 sm:max-w-sm sm:grid-cols-2">
           <label>
@@ -153,6 +151,14 @@ export default function LibraryVideoManager({ videoDisplayOrder }: { videoDispla
                     <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5 fill-current"><path d="M8 5v14l11-7z" /></svg>
                     Watch sermon
                   </span>
+                  {video.sermonStartSeconds !== undefined && video.sermonEndSeconds !== undefined && (
+                    <span
+                      aria-label={`Sermon duration ${formatVideoDuration(video.sermonEndSeconds - video.sermonStartSeconds)}`}
+                      className="absolute bottom-3 right-3 rounded bg-slate-950/90 px-2 py-1 text-xs font-semibold tabular-nums text-white"
+                    >
+                      {formatVideoDuration(video.sermonEndSeconds - video.sermonStartSeconds)}
+                    </span>
+                  )}
                 </Link>
                 <div className="p-4">
                   <Link href={`/library/videos/${encodeURIComponent(video.videoId)}`} className="font-semibold leading-snug text-white hover:text-cyan-300">
@@ -160,12 +166,7 @@ export default function LibraryVideoManager({ videoDisplayOrder }: { videoDispla
                   </Link>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-slate-500">
-                      {[
-                        ...video.playlists,
-                        ...(video.sermonStartSeconds !== undefined || video.sermonEndSeconds !== undefined
-                          ? [`Sermon ${video.sermonStartSeconds === undefined ? "start" : formatTime(video.sermonStartSeconds)}–${video.sermonEndSeconds === undefined ? "video end" : formatTime(video.sermonEndSeconds)}`]
-                          : []),
-                      ].join(" · ") || "Approved for transcript search"}
+                      {video.playlists.join(" · ") || "Approved for transcript search"}
                     </span>
                     <a
                       href={video.youtubeUrl}
@@ -184,14 +185,4 @@ export default function LibraryVideoManager({ videoDisplayOrder }: { videoDispla
       </section>
     </div>
   );
-}
-
-function formatTime(seconds: number): string {
-  const total = Math.floor(seconds);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const remainder = total % 60;
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
-    : `${minutes}:${String(remainder).padStart(2, "0")}`;
 }

@@ -3,31 +3,36 @@ import type { LibraryBranding } from "@/lib/schemas/library-branding";
 import { readLibraryBranding } from "@/lib/library-branding-store";
 
 const links = [
-  { href: "/library", label: "Welcome", icon: "⌂" },
-  { href: "/library/about", label: "About", icon: "info-circle" },
-  { href: "/library/books", label: "Books", icon: "▤" },
-  { href: "/library/ask", label: "Ask the library", icon: "✳" },
-  { href: "/library/faqs", label: "Pastoral answers", icon: "message" },
-  { href: "/library/videos", label: "Sermons", icon: "▣" },
-  { href: "/library/music", label: "Music", icon: "♫" },
-  { href: "/library/shorts", label: "Shorts", icon: "ϟ" },
-  { href: "/library/trailers", label: "Trailers", icon: "▦" },
-  { href: "/library/contact", label: "Contact", icon: "@" },
+  { href: "/library", label: "Home", icon: "⌂" },
+  { href: "/library/books", label: "Books", icon: "book" },
+  { href: "/library/watch", label: "Watch", icon: "video" },
+  { href: "/library/ask", label: "Ask", icon: "✳" },
+  { href: "/library/connect", label: "Connect", icon: "@" },
+  { href: "/library/faqs", label: "Q&A", icon: "message" },
 ];
 
 function NavIcon({ icon }: { icon: string }) {
-  if (icon === "info-circle") {
+  if (icon === "book") {
     return (
-      <svg className="mx-auto h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 11v5" />
-        <circle cx="12" cy="8" r="0.7" fill="currentColor" stroke="none" />
+      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 7v14" />
+        <path d="M3 18V6a2 2 0 0 1 2-2h4a3 3 0 0 1 3 3 3 3 0 0 1 3-3h4a2 2 0 0 1 2 2v12" />
+        <path d="M3 18a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3" />
+        <path d="M21 18a3 3 0 0 0-3-3h-3a3 3 0 0 0-3 3" />
+      </svg>
+    );
+  }
+  if (icon === "video") {
+    return (
+      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="6" width="13" height="12" rx="2" />
+        <path d="m16 10 5-3v10l-5-3" />
       </svg>
     );
   }
   if (icon === "message") {
     return (
-      <svg className="mx-auto h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
         <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
         <path d="M8 12h.01M12 12h.01M16 12h.01" />
       </svg>
@@ -58,8 +63,7 @@ export default async function LibraryNav({
   const navText = light ? "text-slate-600 hover:bg-slate-100 hover:text-slate-950" : "text-slate-400 hover:bg-slate-900 hover:text-white";
   const mobileTheme = light ? "border-slate-200 bg-white" : "border-slate-800/80 bg-slate-950";
   const visibleLinks = links.filter((link) => (
-    (link.href !== "/library/ask" || branding.askLibraryEnabled)
-    && (link.href !== "/library/trailers" || branding.trailersEnabled)
+    link.href !== "/library/ask" || branding.askLibraryEnabled
   ));
 
   return (
@@ -98,13 +102,13 @@ export default async function LibraryNav({
 
       <nav
         aria-label="Pastor Josh Digital Library navigation"
-        className={`fixed inset-x-0 bottom-0 z-30 flex min-h-16 items-stretch justify-start overflow-x-auto border-t px-2 pb-[max(env(safe-area-inset-bottom),_0.25rem)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:hidden ${mobileTheme}`}
+        className={`fixed inset-x-0 bottom-[-1px] z-30 flex min-h-16 items-stretch justify-between border-t px-0 pb-[max(env(safe-area-inset-bottom),_0.25rem)] lg:hidden ${mobileTheme}`}
       >
         {visibleLinks.map((link) => (
           <Link
             key={link.href}
             href={link.href}
-            className={`flex min-h-12 min-w-20 flex-none flex-col items-center justify-center gap-0.5 px-2 text-[10px] font-semibold ${light ? "text-slate-600" : "text-slate-400"}`}
+            className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[9px] font-semibold ${light ? "text-slate-600" : "text-slate-400"}`}
           >
             {link.href === "/library" && branding.logoImageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -112,7 +116,7 @@ export default async function LibraryNav({
             ) : (
               <span aria-hidden className={`text-lg leading-5 ${accent}`}><NavIcon icon={link.icon} /></span>
             )}
-            <span>{link.label}</span>
+            <span className="whitespace-nowrap">{link.label}</span>
           </Link>
         ))}
       </nav>
