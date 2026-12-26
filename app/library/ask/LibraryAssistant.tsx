@@ -231,28 +231,41 @@ function MarkdownMessage({
 
 function SourceCards({
   sources,
+  answer,
   sourcePrefix,
   onPlayVideo,
 }: {
   sources: Source[];
+  answer: string;
   sourcePrefix: string;
   onPlayVideo: (source: Source) => void;
 }) {
+  const citedRefs = new Set([...answer.matchAll(/\[(S\d+)\]/g)].map((match) => match[1]));
+  const citedSources = sources.filter((source) => citedRefs.has(source.ref));
+  if (citedSources.length === 0) return null;
+
   return (
     <div className="mt-3 space-y-2">
-      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Sources</p>
-      {sources.map((source) => {
+      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">Sources used</p>
+      {citedSources.map((source) => {
+        const context = source.kind === "video" && source.startSeconds !== undefined
+          ? source.endSeconds !== undefined
+            ? `Sermon excerpt · ${formatTime(source.startSeconds)}–${formatTime(source.endSeconds)}`
+            : `Sermon begins · ${formatTime(source.startSeconds)}`
+          : undefined;
         const content = (
-          <>
-            <span className="text-xs font-semibold text-amber-300">
-              [{source.ref}] {source.kind === "video" ? "Video" : "Book"} · {source.title}
-              {source.startSeconds !== undefined && ` · ${formatTime(source.startSeconds)}${source.endSeconds !== undefined ? `–${formatTime(source.endSeconds)}` : ""}`}
+          <span className="flex min-h-12 items-center gap-3">
+            <span className="shrink-0 rounded-md bg-amber-400/10 px-2 py-1 text-xs font-bold text-amber-300">
+              {source.ref}
             </span>
-            <span className="mt-1 block text-xs leading-relaxed text-slate-400">{source.excerpt}</span>
-            {source.href && <span className="mt-2 block text-xs font-semibold text-slate-300">Open source ↗</span>}
-          </>
+            <span className="min-w-0 flex-1">
+              <span className="block line-clamp-2 text-sm font-semibold leading-snug text-slate-200">{source.title}</span>
+              {context && <span className="mt-1 block text-xs text-slate-400">{context}</span>}
+            </span>
+            <span aria-hidden className="shrink-0 text-sm text-slate-500">{source.kind === "video" ? "▶" : "↗"}</span>
+          </span>
         );
-        const className = "block min-h-12 w-full rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-left";
+        const className = "block w-full rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-left transition-colors hover:border-slate-700 focus-visible:border-cyan-400";
         const videoId = source.videoId;
         if (source.kind === "video" && videoId) {
           return (
@@ -261,7 +274,8 @@ function SourceCards({
               id={`source-${sourcePrefix}-${source.ref}`}
               type="button"
               onClick={() => onPlayVideo(source)}
-              className={`${className} focus-visible:border-cyan-400`}
+              className={className}
+              aria-label={`Play cited sermon source ${source.ref}: ${source.title}`}
             >
               {content}
             </button>
@@ -275,6 +289,7 @@ function SourceCards({
             target={source.href?.startsWith("https://") ? "_blank" : undefined}
             rel={source.href?.startsWith("https://") ? "noreferrer" : undefined}
             className={className}
+            aria-label={`Open cited book source ${source.ref}: ${source.title}`}
           >
             {content}
           </a>
@@ -1126,6 +1141,7 @@ export default function LibraryAssistant({
             {message.sources && message.sources.length > 0 && (
               <SourceCards
                 sources={message.sources}
+                answer={message.content}
                 sourcePrefix={String(index)}
                 onPlayVideo={playVideoSource}
               />

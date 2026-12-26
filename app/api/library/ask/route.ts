@@ -639,6 +639,14 @@ function validateFaqCitations(text: string, allowedRefs: Set<string>, label: str
   }
 }
 
+function citedSourceRefs(...texts: string[]): Set<string> {
+  const refs = new Set<string>();
+  for (const text of texts) {
+    for (const match of text.matchAll(/\[(S\d+)\]/g)) refs.add(match[1]);
+  }
+  return refs;
+}
+
 export async function GET(request: NextRequest) {
   const base = publicBaseUrl();
   if (!base) {
@@ -942,10 +950,11 @@ ${answer}`,
       answer = result.text.trim();
     }
     if (!answer.trim()) throw new Error("The library assistant returned an empty answer.");
+    const citedRefs = citedSourceRefs(answer, synopsis ?? "");
     return NextResponse.json({
       answer: answer.trim(),
       ...(synopsis ? { synopsis } : {}),
-      sources: sources.map(({ ref, kind, title, excerpt, slug, chapterIndex, videoUrl, videoId, startSeconds, endSeconds }) => ({
+      sources: sources.filter((source) => citedRefs.has(source.ref)).map(({ ref, kind, title, excerpt, slug, chapterIndex, videoUrl, videoId, startSeconds, endSeconds }) => ({
         ref,
         kind,
         title,
