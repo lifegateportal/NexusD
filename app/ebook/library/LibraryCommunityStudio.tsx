@@ -105,6 +105,24 @@ export default function LibraryCommunityStudio() {
     setSettings((current) => ({ ...current, [key]: value }));
   }
 
+  function updateSocialLink(index: number, field: "label" | "url", value: string) {
+    setSettings((current) => ({
+      ...current,
+      socialLinks: current.socialLinks.map((link, linkIndex) =>
+        linkIndex === index ? { ...link, [field]: value } : link,
+      ),
+    }));
+  }
+
+  function addSocialLink() {
+    if (settings.socialLinks.length >= 12) return;
+    update("socialLinks", [...settings.socialLinks, { label: "", url: "" }]);
+  }
+
+  function removeSocialLink(index: number) {
+    update("socialLinks", settings.socialLinks.filter((_, linkIndex) => linkIndex !== index));
+  }
+
   async function saveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -248,7 +266,7 @@ export default function LibraryCommunityStudio() {
           {activeTab === "support" && <section className="pb-8" role="tabpanel">
             <div className="mb-5">
               <h3 className="text-lg font-bold text-white">Contact & support page</h3>
-              <p className="mt-1 text-sm text-slate-400">These settings appear publicly at /library/contact.</p>
+              <p className="mt-1 text-sm text-slate-400">These settings power the public Connect and Contact pages. Follow Us links appear on Connect.</p>
             </div>
             <form onSubmit={(event) => void saveSettings(event)} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
@@ -261,6 +279,47 @@ export default function LibraryCommunityStudio() {
                 <label className={LABEL_CLASS}>Support message<textarea className={`${FIELD_CLASS} min-h-24 py-3`} maxLength={1000} value={settings.supportMessage} onChange={(event) => update("supportMessage", event.target.value)} /></label>
               </div>
               <label className={LABEL_CLASS}>Account information<textarea className={`${FIELD_CLASS} min-h-32 py-3`} maxLength={3000} placeholder="Account name, bank, account number, or payment instructions" value={settings.accountInformation} onChange={(event) => update("accountInformation", event.target.value)} /></label>
+              <div className="space-y-4 border-t border-slate-800 pt-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className={LABEL_CLASS}>Follow Us heading<input className={FIELD_CLASS} maxLength={100} value={settings.socialTitle} onChange={(event) => update("socialTitle", event.target.value)} /></label>
+                  <label className={LABEL_CLASS}>Follow Us message<input className={FIELD_CLASS} maxLength={300} value={settings.socialMessage} onChange={(event) => update("socialMessage", event.target.value)} /></label>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-200">Social media links</h4>
+                    <p className="mt-1 text-sm text-slate-400">Add the platform name and the public profile URL.</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy || settings.socialLinks.length >= 12}
+                    onClick={addSocialLink}
+                    className="min-h-12 rounded-lg border border-slate-700 px-4 text-sm font-semibold text-slate-200 disabled:opacity-50"
+                  >
+                    Add social link
+                  </button>
+                </div>
+                {settings.socialLinks.map((link, index) => (
+                  <div key={`social-link-${index}`} className="grid gap-3 rounded-xl border border-slate-800 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] sm:items-end">
+                    <label className={LABEL_CLASS}>
+                      Platform name
+                      <input className={FIELD_CLASS} maxLength={50} placeholder="Instagram" value={link.label} onChange={(event) => updateSocialLink(index, "label", event.target.value)} />
+                    </label>
+                    <label className={LABEL_CLASS}>
+                      Profile URL
+                      <input className={FIELD_CLASS} type="url" maxLength={500} placeholder="https://…" value={link.url} onChange={(event) => updateSocialLink(index, "url", event.target.value)} />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => removeSocialLink(index)}
+                      aria-label={`Remove ${link.label || `social link ${index + 1}`}`}
+                      className="min-h-12 rounded-lg border border-slate-700 px-4 text-sm font-semibold text-rose-300 disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
               <div className="flex flex-wrap items-center gap-4">
                 <label className="flex min-h-12 cursor-pointer items-center rounded-lg border border-slate-700 px-4 text-sm font-semibold text-slate-200">
                   Upload QR image

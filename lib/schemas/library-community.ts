@@ -8,6 +8,26 @@ export const CommunityResourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("book"), id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/) }).strict(),
 ]);
 
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:")
+      && url.hostname.length > 0
+      && !url.username
+      && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+const LibrarySocialLinkSchema = z.object({
+  label: z.string().trim().max(50),
+  url: z.string().trim().max(500).refine((value) => value === "" || isHttpUrl(value), "Enter a valid HTTP or HTTPS profile URL."),
+}).strict().refine(
+  ({ label, url }) => (label === "" && url === "") || (label.length > 0 && url.length > 0),
+  "Enter both a platform name and profile URL.",
+);
+
 export const LibraryCommunitySettingsSchema = z.object({
   aboutPastorName: z.string().trim().min(1).max(100).default("Pastor Joshua Asiedu"),
   aboutPastorBio: z.string().trim().max(3000).default("Pastor Joshua Asiedu's published teaching is shared here through books, sermons, and video resources."),
@@ -22,6 +42,10 @@ export const LibraryCommunitySettingsSchema = z.object({
   supportMessage: z.string().trim().max(1000).default("Your support helps us keep this library available."),
   accountInformation: z.string().trim().max(3000).default(""),
   supportQrUrl: z.string().url().nullable().default(null),
+  socialTitle: z.string().trim().min(1).max(100).default("Follow us"),
+  socialMessage: z.string().trim().max(300).default(""),
+  socialLinks: z.array(LibrarySocialLinkSchema).max(12).default([])
+    .transform((links) => links.filter((link) => link.label && link.url)),
 }).strict();
 
 export const LibraryCommunityCommentSchema = z.object({
