@@ -4,7 +4,6 @@ import { EbookManifestSchema } from "@/lib/schemas/ebook";
 import { PublishedCatalogSchema } from "@/lib/schemas/published-book";
 import { getBookPreviewBlocks } from "@/lib/ebook-markdown";
 import ReadingListButton from "./ReadingListButton";
-import { ShareBookButton } from "./ShareBookButton";
 import CommunityFeedback from "../CommunityFeedback";
 
 export const revalidate = 60;
@@ -30,15 +29,6 @@ const ACCENT_BG: Record<string, string> = {
   rose: "bg-rose-500 hover:bg-rose-400",
   violet: "bg-violet-500 hover:bg-violet-400",
   slate: "bg-slate-500 hover:bg-slate-400",
-};
-
-const ACCENT_BORDER: Record<string, string> = {
-  amber: "border-amber-500/30 text-amber-300 bg-amber-500/10",
-  cyan: "border-cyan-500/30 text-cyan-300 bg-cyan-500/10",
-  emerald: "border-emerald-500/30 text-emerald-300 bg-emerald-500/10",
-  rose: "border-rose-500/30 text-rose-300 bg-rose-500/10",
-  violet: "border-violet-500/30 text-violet-300 bg-violet-500/10",
-  slate: "border-slate-500/30 text-slate-300 bg-slate-500/10",
 };
 
 const ACCENT_COVER_GRAD: Record<string, string> = {
@@ -109,11 +99,8 @@ export default async function BookLandingPage({
   const heroGrad   = ACCENT_HERO[accent]       ?? ACCENT_HERO.amber;
   const accentText = ACCENT_TEXT[accent]       ?? ACCENT_TEXT.amber;
   const accentBg   = ACCENT_BG[accent]         ?? ACCENT_BG.amber;
-  const accentBdr  = ACCENT_BORDER[accent]     ?? ACCENT_BORDER.amber;
   const coverGrad  = ACCENT_COVER_GRAD[accent] ?? ACCENT_COVER_GRAD.amber;
   const avatarCls  = ACCENT_AVATAR[accent]     ?? ACCENT_AVATAR.amber;
-  const totalMins  = Math.ceil(manifest.totalWordCount / 200);
-  const readTime   = totalMins >= 60 ? `~${Math.round(totalMins / 60)}h` : `~${totalMins} min`;
 
   return (
     <main className="min-h-dvh bg-slate-950">
@@ -192,19 +179,6 @@ export default async function BookLandingPage({
                 </p>
               )}
 
-              {/* Stats pills */}
-              <div className="mb-8 flex flex-wrap items-center justify-center gap-2.5 lg:justify-start">
-                <span className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${accentBdr}`}>
-                  {manifest.chapters.length} chapters
-                </span>
-                <span className="rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-medium text-slate-400">
-                  {manifest.totalWordCount.toLocaleString()} words
-                </span>
-                <span className="rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-medium text-slate-400">
-                  {readTime} read
-                </span>
-              </div>
-
               <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
                 <Link
                   href={`/library/${slug}/read`}
@@ -212,7 +186,6 @@ export default async function BookLandingPage({
                 >
                   Start Reading
                 </Link>
-                <ShareBookButton slug={slug} title={manifest.bookTitle} />
                 <ReadingListButton
                   accentBg={accentBg}
                   entry={{
@@ -276,11 +249,6 @@ export default async function BookLandingPage({
                       >
                         {ch.title}
                       </span>
-                      {ch.totalWordCount > 0 && (
-                        <span className="shrink-0 text-xs text-slate-600">
-                          {Math.ceil(ch.totalWordCount / 200)} min
-                        </span>
-                      )}
                     </Link>
                   </li>
                 ))}

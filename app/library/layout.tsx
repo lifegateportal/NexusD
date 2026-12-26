@@ -1,6 +1,7 @@
 // Library uses the root layout (minimal html/body shell) — no extra wrapper needed.
 // This file exists to set library-specific metadata.
 import type { Metadata } from "next";
+import Link from "next/link";
 import { readLibraryBranding } from "@/lib/library-branding-store";
 import type { CSSProperties } from "react";
 import LibraryTrafficTracker from "./LibraryTrafficTracker";
@@ -55,6 +56,19 @@ export default async function LibraryLayout({ children }: { children: React.Reac
     >
       <LibraryTrafficTracker />
       {children}
+      <footer className={`border-t pb-[max(env(safe-area-inset-bottom),_5rem)] pt-5 lg:ml-64 lg:pb-6 ${branding.colorMode === "light" ? "border-slate-200 bg-slate-50 text-slate-600" : "border-slate-800/70 bg-slate-950 text-slate-400"}`}>
+        <div className="mx-auto flex max-w-5xl flex-col gap-3 px-5 sm:flex-row sm:items-center sm:justify-between lg:px-10">
+          <p className="text-xs">© {new Date().getFullYear()} {branding.title}. All rights reserved.</p>
+          <nav aria-label="Legal information" className="flex flex-wrap items-center gap-x-5">
+            <Link href="/library/privacy" className="flex min-h-12 items-center text-sm underline underline-offset-4" style={{ color: "var(--pjdl-accent-text)" }}>
+              Privacy
+            </Link>
+            <Link href="/library/terms" className="flex min-h-12 items-center text-sm underline underline-offset-4" style={{ color: "var(--pjdl-accent-text)" }}>
+              Terms of Use
+            </Link>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }
