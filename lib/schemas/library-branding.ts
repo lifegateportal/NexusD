@@ -46,7 +46,7 @@ export const LibraryBrandingSchema = z.object({
   shortName: z.string().trim().min(1).max(16).default("PJDL"),
   tagline: z.string().trim().min(1).max(80).default("Read · Listen · Discover"),
   description: z.string().trim().min(1).max(240).default(
-    "Explore books, teaching, and ideas in one place. Find a new read, listen in, or ask questions grounded in the source material.",
+    "Explore Pastor Joshua Asiedu's books and sermons, then ask questions grounded in his teaching.",
   ),
   accentColor: z.enum(["amber", "cyan", "emerald", "rose", "violet"]).default("amber"),
   colorMode: z.enum(["dark", "light"]).default("dark"),

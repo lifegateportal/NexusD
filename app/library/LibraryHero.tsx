@@ -15,20 +15,17 @@ function HeroActions({ accent, light, showAskLibrary }: {
   showAskLibrary: boolean;
 }) {
   return (
-    <div className="mt-7 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
+    <div className="mt-7 grid grid-cols-1 gap-3 sm:flex sm:flex-wrap">
       {showAskLibrary && (
         <Link href="/library/ask" className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl px-3 text-center text-base font-bold text-slate-950 transition-colors sm:w-auto sm:px-5 ${ACCENT_STYLES[accent].button}`}>
           Ask the library
         </Link>
       )}
-      <Link href="/library/videos" className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl border px-3 text-center text-base font-semibold transition-colors sm:w-auto sm:px-5 ${light ? "border-slate-300 bg-white/70 text-slate-800 hover:bg-white" : "border-white/20 bg-slate-950/40 text-white hover:bg-slate-950/70"}`}>
-        Browse sermons
-      </Link>
-      <Link href="/library/faqs" className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl border px-3 text-center text-base font-semibold transition-colors sm:w-auto sm:px-5 ${light ? "border-slate-300 bg-white/70 text-slate-800 hover:bg-white" : "border-white/20 bg-slate-950/40 text-white hover:bg-slate-950/70"}`}>
-        Read pastoral answers
-      </Link>
       <Link href="/library/books" className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl border px-3 text-center text-base font-semibold transition-colors sm:w-auto sm:px-5 ${light ? "border-slate-300 bg-white/70 text-slate-800 hover:bg-white" : "border-white/20 bg-slate-950/40 text-white hover:bg-slate-950/70"}`}>
         Browse books
+      </Link>
+      <Link href="/library/videos" className={`inline-flex min-h-12 w-full items-center justify-center rounded-xl border px-3 text-center text-base font-semibold transition-colors sm:w-auto sm:px-5 ${light ? "border-slate-300 bg-white/70 text-slate-800 hover:bg-white" : "border-white/20 bg-slate-950/40 text-white hover:bg-slate-950/70"}`}>
+        Browse sermons
       </Link>
     </div>
   );
