@@ -96,7 +96,7 @@ export default async function LibraryNav({
           ))}
         </nav>
         <p className={`mt-auto text-xs leading-relaxed ${light ? "text-slate-500" : "text-slate-600"}`}>
-          Explore the books. Ask questions grounded in the author's words.
+          Read, watch, and listen to Pastor Joshua Asiedu's teaching.
         </p>
       </aside>
 

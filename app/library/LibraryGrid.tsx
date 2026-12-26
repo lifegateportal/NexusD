@@ -24,22 +24,13 @@ const COVER_TITLE: Record<string, string> = {
   slate:   "text-slate-100",
 };
 
-const ACCENT_BADGE: Record<string, string> = {
-  amber:   "bg-amber-500/20 text-amber-300 border-amber-500/30",
-  cyan:    "bg-cyan-500/20 text-cyan-300 border-cyan-500/30",
-  emerald: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
-  rose:    "bg-rose-500/20 text-rose-300 border-rose-500/30",
-  violet:  "bg-violet-500/20 text-violet-300 border-violet-500/30",
-  slate:   "bg-slate-500/20 text-slate-300 border-slate-500/30",
-};
-
-const ACCENT_BADGE_LIGHT: Record<keyof typeof ACCENT_BADGE, string> = {
-  amber: "bg-amber-50 text-amber-800 border-amber-200",
-  cyan: "bg-cyan-50 text-cyan-800 border-cyan-200",
-  emerald: "bg-emerald-50 text-emerald-800 border-emerald-200",
-  rose: "bg-rose-50 text-rose-800 border-rose-200",
-  violet: "bg-violet-50 text-violet-800 border-violet-200",
-  slate: "bg-slate-100 text-slate-700 border-slate-300",
+const ACCENT_ACTION: Record<keyof typeof COVER_GRADIENT, { light: string; dark: string }> = {
+  amber: { light: "text-amber-800", dark: "text-amber-300" },
+  cyan: { light: "text-cyan-800", dark: "text-cyan-300" },
+  emerald: { light: "text-emerald-800", dark: "text-emerald-300" },
+  rose: { light: "text-rose-800", dark: "text-rose-300" },
+  violet: { light: "text-violet-800", dark: "text-violet-300" },
+  slate: { light: "text-slate-700", dark: "text-slate-300" },
 };
 
 // ── Book card ─────────────────────────────────────────────────────────────────
@@ -51,17 +42,16 @@ export function LibraryBookCard({
 }: {
   book: PublishedBookEntry;
   colorMode: "dark" | "light";
-  accentColor: keyof typeof ACCENT_BADGE;
+  accentColor: keyof typeof COVER_GRADIENT;
 }) {
   const light = colorMode === "light";
   const accent = book.coverAccent ?? "amber";
   const grad   = COVER_GRADIENT[accent] ?? COVER_GRADIENT.amber;
   const title  = COVER_TITLE[accent]    ?? COVER_TITLE.amber;
-  const badge  = ACCENT_BADGE[accent]   ?? ACCENT_BADGE.amber;
-  const mins   = Math.ceil(book.wordCount / 200);
+  const readAction = ACCENT_ACTION[accentColor][light ? "light" : "dark"];
 
   return (
-    <Link href={`/library/${book.slug}`} className="group block">
+    <Link href={`/library/${book.slug}`} className="group flex h-full flex-col">
       {/* Book cover illustration */}
       {/* Book cover — real photo if available, gradient fallback */}
       <div
@@ -108,24 +98,16 @@ export function LibraryBookCard({
       </div>
 
       {/* Below-cover metadata */}
-      <div className="px-0.5">
-        <h3 className={`mb-1 font-semibold leading-snug transition-colors ${light ? "text-slate-900 group-hover:text-black" : "text-slate-100 group-hover:text-white"}`}>
+      <div className="flex flex-1 flex-col px-0.5">
+        <h3 className={`mb-1 min-h-[2.75rem] line-clamp-2 font-semibold leading-snug transition-colors ${light ? "text-slate-900 group-hover:text-black" : "text-slate-100 group-hover:text-white"}`}>
           {book.title}
         </h3>
-        <p className={`mb-3 line-clamp-2 text-sm leading-relaxed ${light ? "text-slate-600" : "text-slate-400"}`}>
-          {book.synopsis}
+        <p className={`min-h-[2.875rem] line-clamp-2 text-sm leading-relaxed ${light ? "text-slate-600" : "text-slate-400"}`}>
+          {book.subtitle}
         </p>
-        <div className="flex flex-wrap gap-1.5">
-          <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium ${light ? ACCENT_BADGE_LIGHT[accentColor] : ACCENT_BADGE[accentColor] ?? badge}`}>
-            {book.chapterCount} ch
-          </span>
-          <span className="inline-flex items-center rounded-full border border-slate-700/50 px-2.5 py-1 text-xs font-medium text-slate-500">
-            {mins >= 60 ? `${Math.round(mins / 60)}h` : `${mins} min`}
-          </span>
-          <span className="inline-flex items-center rounded-full border border-slate-700/50 px-2.5 py-1 text-xs font-medium text-slate-500">
-            {book.wordCount.toLocaleString()} words
-          </span>
-        </div>
+        <span className={`mt-auto inline-flex min-h-12 items-center text-sm font-semibold ${readAction}`}>
+          Read book <span aria-hidden className="ml-1">→</span>
+        </span>
       </div>
     </Link>
   );
@@ -140,7 +122,7 @@ export default function LibraryGrid({
 }: {
   books: PublishedBookEntry[];
   colorMode: "dark" | "light";
-  accentColor: keyof typeof ACCENT_BADGE;
+  accentColor: keyof typeof COVER_GRADIENT;
 }) {
   const light = colorMode === "light";
   const [query, setQuery] = useState("");
