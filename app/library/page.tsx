@@ -136,7 +136,7 @@ function TopicResourceCard({
   if (resource.kind === "book") {
     return (
       <div className="w-[54vw] max-w-[220px] shrink-0 snap-start">
-        <LibraryBookCard book={resource.item} colorMode={branding.colorMode} accentColor={branding.accentColor} />
+        <LibraryBookCard book={resource.item} colorMode={branding.colorMode} />
       </div>
     );
   }
@@ -242,7 +242,7 @@ export default async function LibraryWelcomePage() {
                 </div>
                 {shorts.length ? (
                   <div role="region" aria-label="Featured shorts" tabIndex={0} className={FEATURED_ROW_CLASS}>
-                    {shorts.map((short) => <ShortCard key={short.slug} short={short} light={light} accentColor={branding.accentColor} />)}
+                    {shorts.map((short) => <ShortCard key={short.slug} short={short} light={light} />)}
                   </div>
                 ) : (
                   <p className={`rounded-2xl border p-5 text-sm ${light ? "border-slate-200 bg-white text-slate-600" : "border-slate-800 bg-slate-900/50 text-slate-400"}`}>No published shorts are available yet.</p>
@@ -264,7 +264,6 @@ export default async function LibraryWelcomePage() {
                       <LibraryBookCard
                         book={book}
                         colorMode={branding.colorMode}
-                        accentColor={branding.accentColor}
                       />
                     </div>
                   ))}
@@ -286,7 +285,7 @@ export default async function LibraryWelcomePage() {
                 <div role="region" aria-label="New book releases" tabIndex={0} className={FEATURED_ROW_CLASS}>
                   {newReleases.map((book) => (
                     <div key={book.slug} className="w-[54vw] max-w-[220px] shrink-0 snap-start">
-                      <LibraryBookCard book={book} colorMode={branding.colorMode} accentColor={branding.accentColor} />
+                      <LibraryBookCard book={book} colorMode={branding.colorMode} />
                     </div>
                   ))}
                 </div>
@@ -330,7 +329,7 @@ export default async function LibraryWelcomePage() {
                   <Link href="/library/shorts" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>All shorts</Link>
                 </div>
                 <div role="region" aria-label="New shorts" tabIndex={0} className={FEATURED_ROW_CLASS}>
-                  {newShorts.map((short) => <ShortCard key={short.slug} short={short} light={light} accentColor={branding.accentColor} />)}
+                  {newShorts.map((short) => <ShortCard key={short.slug} short={short} light={light} />)}
                 </div>
               </>
             )}
@@ -344,7 +343,7 @@ export default async function LibraryWelcomePage() {
                   </div>
                   <Link href="/library/books" className={`flex min-h-12 shrink-0 items-center rounded-xl border px-4 text-sm font-semibold ${light ? "border-slate-300 text-slate-700" : "border-slate-700 text-slate-200"}`}>Open book catalog</Link>
                 </div>
-                <LibraryGrid books={content.books} colorMode={branding.colorMode} accentColor={branding.accentColor} />
+                <LibraryGrid books={content.books} colorMode={branding.colorMode} />
               </>
             )}
             {section === "topicCollections" && topicCollections.length > 0 && (

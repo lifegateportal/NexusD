@@ -45,7 +45,7 @@ export default async function LibraryBooksPage() {
         </header>
 
         {books.length ? (
-          <LibraryGrid books={books} colorMode={branding.colorMode} accentColor={branding.accentColor} />
+          <LibraryGrid books={books} colorMode={branding.colorMode} />
         ) : (
           <div className={`flex min-h-48 items-center justify-center rounded-2xl border px-5 text-center ${light ? "border-slate-200 bg-white text-slate-600" : "border-slate-800 bg-slate-900/50 text-slate-400"}`}>
             No books have been published yet.

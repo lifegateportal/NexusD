@@ -24,31 +24,19 @@ const COVER_TITLE: Record<string, string> = {
   slate:   "text-slate-100",
 };
 
-const ACCENT_ACTION: Record<keyof typeof COVER_GRADIENT, { light: string; dark: string }> = {
-  amber: { light: "text-amber-800", dark: "text-amber-300" },
-  cyan: { light: "text-cyan-800", dark: "text-cyan-300" },
-  emerald: { light: "text-emerald-800", dark: "text-emerald-300" },
-  rose: { light: "text-rose-800", dark: "text-rose-300" },
-  violet: { light: "text-violet-800", dark: "text-violet-300" },
-  slate: { light: "text-slate-700", dark: "text-slate-300" },
-};
-
 // ── Book card ─────────────────────────────────────────────────────────────────
 
 export function LibraryBookCard({
   book,
   colorMode,
-  accentColor,
 }: {
   book: PublishedBookEntry;
   colorMode: "dark" | "light";
-  accentColor: keyof typeof COVER_GRADIENT;
 }) {
   const light = colorMode === "light";
   const accent = book.coverAccent ?? "amber";
   const grad   = COVER_GRADIENT[accent] ?? COVER_GRADIENT.amber;
   const title  = COVER_TITLE[accent]    ?? COVER_TITLE.amber;
-  const readAction = ACCENT_ACTION[accentColor][light ? "light" : "dark"];
 
   return (
     <Link href={`/library/${book.slug}`} className="group flex h-full flex-col">
@@ -98,16 +86,10 @@ export function LibraryBookCard({
       </div>
 
       {/* Below-cover metadata */}
-      <div className="flex flex-1 flex-col px-0.5">
-        <h3 className={`mb-1 min-h-[2.75rem] line-clamp-2 font-semibold leading-snug transition-colors ${light ? "text-slate-900 group-hover:text-black" : "text-slate-100 group-hover:text-white"}`}>
+      <div className="flex flex-1 px-0.5">
+        <h3 className={`min-h-[2.75rem] line-clamp-2 font-semibold leading-snug transition-colors ${light ? "text-slate-900 group-hover:text-black" : "text-slate-100 group-hover:text-white"}`}>
           {book.title}
         </h3>
-        <p className={`min-h-[2.875rem] line-clamp-2 text-sm leading-relaxed ${light ? "text-slate-600" : "text-slate-400"}`}>
-          {book.subtitle}
-        </p>
-        <span className={`mt-auto inline-flex min-h-12 items-center text-sm font-semibold ${readAction}`}>
-          Read book <span aria-hidden className="ml-1">→</span>
-        </span>
       </div>
     </Link>
   );
@@ -118,11 +100,9 @@ export function LibraryBookCard({
 export default function LibraryGrid({
   books,
   colorMode,
-  accentColor,
 }: {
   books: PublishedBookEntry[];
   colorMode: "dark" | "light";
-  accentColor: keyof typeof COVER_GRADIENT;
 }) {
   const light = colorMode === "light";
   const [query, setQuery] = useState("");
@@ -179,7 +159,7 @@ export default function LibraryGrid({
       ) : (
         <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:gap-x-6 sm:gap-y-10 lg:grid-cols-3 lg:gap-10">
           {filtered.map((book) => (
-            <LibraryBookCard key={book.slug} book={book} colorMode={colorMode} accentColor={accentColor} />
+            <LibraryBookCard key={book.slug} book={book} colorMode={colorMode} />
           ))}
         </div>
       )}

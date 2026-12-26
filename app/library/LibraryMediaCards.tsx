@@ -19,6 +19,7 @@ export function SermonCard({ video, light, accentColor }: { video: LibraryVideo;
   return (
     <Link
       href={`/library/videos/${encodeURIComponent(video.videoId)}`}
+      aria-label={`Watch sermon ${video.title}`}
       className={`group w-[78vw] max-w-[320px] shrink-0 snap-start overflow-hidden rounded-2xl border transition-colors ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
     >
       <div className="relative aspect-video overflow-hidden bg-slate-900">
@@ -39,8 +40,8 @@ export function SermonCard({ video, light, accentColor }: { video: LibraryVideo;
               {formatVideoDuration(video.sermonEndSeconds - video.sermonStartSeconds)}
             </span>
           )}
-        <span className="absolute bottom-3 left-3 rounded-full bg-black/75 px-3 py-1 text-xs font-semibold text-white">
-          Watch sermon
+        <span aria-hidden className="absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/75 text-white shadow-lg">
+          <svg viewBox="0 0 24 24" className="h-6 w-6 fill-current"><path d="M8 5v14l11-7z" /></svg>
         </span>
       </div>
       <div className="p-4">
@@ -57,6 +58,7 @@ export function MusicCard({ video, light, accentColor }: { video: LibraryVideo; 
   return (
     <Link
       href={`/library/music/${encodeURIComponent(video.videoId)}`}
+      aria-label={`Play music ${video.title}`}
       className={`group w-[78vw] max-w-[320px] shrink-0 snap-start overflow-hidden rounded-2xl border transition-colors ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
     >
       <div className="relative aspect-video overflow-hidden bg-slate-900">
@@ -67,7 +69,9 @@ export function MusicCard({ video, light, accentColor }: { video: LibraryVideo; 
           loading="lazy"
           className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
         />
-        <span className="absolute bottom-3 left-3 rounded-full bg-black/75 px-3 py-1 text-xs font-semibold text-white">Play music</span>
+        <span aria-hidden className="absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/75 text-white shadow-lg">
+          <svg viewBox="0 0 24 24" className="h-6 w-6 fill-current"><path d="M8 5v14l11-7z" /></svg>
+        </span>
       </div>
       <div className="p-4">
         <h3 className={`line-clamp-2 text-base font-semibold leading-snug ${light ? "text-slate-900" : "text-slate-100"}`}>{video.title}</h3>
@@ -77,10 +81,11 @@ export function MusicCard({ video, light, accentColor }: { video: LibraryVideo; 
   );
 }
 
-export function ShortCard({ short, light, accentColor }: { short: PublicShort; light: boolean; accentColor: LibraryBranding["accentColor"] }) {
+export function ShortCard({ short, light }: { short: PublicShort; light: boolean }) {
   return (
     <Link
       href={`/library/shorts/${encodeURIComponent(short.slug)}`}
+      aria-label={`Watch short ${short.title}`}
       className={`group w-[48vw] max-w-[190px] shrink-0 snap-start overflow-hidden rounded-2xl border transition-colors ${light ? "border-slate-200 bg-white hover:border-slate-300" : "border-slate-800 bg-slate-900/70 hover:border-slate-700"}`}
     >
       <div className="relative aspect-[9/16] min-h-48 overflow-hidden bg-slate-900">
@@ -91,11 +96,12 @@ export function ShortCard({ short, light, accentColor }: { short: PublicShort; l
           <div className="flex h-full items-center justify-center text-4xl text-white/50" aria-hidden>▶</div>
         )}
         <ShortDurationBadge slug={short.slug} durationSeconds={short.durationSeconds} />
-        <span className="absolute bottom-3 left-3 rounded-full bg-black/75 px-3 py-1 text-xs font-semibold text-white">Watch short</span>
+        <span aria-hidden className="absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/75 text-white shadow-lg">
+          <svg viewBox="0 0 24 24" className="h-6 w-6 fill-current"><path d="M8 5v14l11-7z" /></svg>
+        </span>
       </div>
       <div className="p-4">
         <h3 className={`line-clamp-2 text-base font-semibold leading-snug ${light ? "text-slate-900" : "text-slate-100"}`}>{short.title}</h3>
-        <p className={`mt-2 text-xs ${ACCENT_TEXT[accentColor]}`}>{short.sourceType === "youtube" ? "Short teaching" : "Video short"}</p>
       </div>
     </Link>
   );

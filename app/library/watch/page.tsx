@@ -129,7 +129,7 @@ export default async function LibraryWatchPage() {
           </div>
           {shorts.length ? (
             <div role="region" aria-label="Latest shorts" tabIndex={0} className={ROW_CLASS}>
-              {shorts.map((short) => <ShortCard key={short.slug} short={short} light={light} accentColor={branding.accentColor} />)}
+              {shorts.map((short) => <ShortCard key={short.slug} short={short} light={light} />)}
             </div>
           ) : (
             <p className={emptyState}>No published shorts are available yet.</p>
