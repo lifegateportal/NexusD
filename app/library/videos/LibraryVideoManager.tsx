@@ -92,10 +92,7 @@ export default function LibraryVideoManager({
   return (
     <div className="space-y-6 pb-20 lg:pb-0">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-cyan-300">Watch · Listen · Learn</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">Sermons</h1>
-        </div>
+        <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">Sermons</h1>
         <div className="grid w-full gap-2 sm:max-w-sm sm:grid-cols-2">
           <label>
             <span className="sr-only">Search sermons</span>
@@ -122,22 +119,16 @@ export default function LibraryVideoManager({
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-4 text-sm text-rose-200">{error}</p>}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-300">Published sermons only</p>
-          <h2 className="mt-1 text-xl font-bold text-white">PJDL sermons</h2>
-          </div>
-        </div>
-      {loading ? (
-        <p className="py-12 text-center text-sm text-slate-400">Loading the sermon library…</p>
-      ) : displayedVideos.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-slate-700 p-10 text-center text-sm text-slate-400">
-          {videos.length ? "No published sermons match those filters." : "No sermons have been published to PJDL yet."}
-        </p>
-      ) : (
-        <ul className="grid items-start gap-5 sm:grid-cols-2 xl:grid-cols-3">
-          {displayedVideos.map((video) => (
+      <section aria-label="Sermon results">
+        {loading ? (
+          <p className="py-12 text-center text-sm text-slate-400">Loading the sermon library…</p>
+        ) : displayedVideos.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-slate-700 p-10 text-center text-sm text-slate-400">
+            {videos.length ? "No published sermons match those filters." : "No sermons have been published to PJDL yet."}
+          </p>
+        ) : (
+          <ul className="grid items-start gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {displayedVideos.map((video) => (
               <li
                 key={video.videoId}
                 className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/50"
@@ -177,9 +168,9 @@ export default function LibraryVideoManager({
                   </div>
                 </div>
               </li>
-          ))}
-        </ul>
-      )}
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );

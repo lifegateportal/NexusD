@@ -59,8 +59,7 @@ export default async function LibraryTrailerPage({ params }: Props) {
         </Link>
         <article className="mx-auto mt-5 max-w-3xl">
           <header className="mb-5">
-            <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-400">PJDL · Trailer</p>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">{trailer.title}</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">{trailer.title}</h1>
           </header>
           {embeddedProject ? (
             <PublishedTrailerPlayer project={embeddedProject} />

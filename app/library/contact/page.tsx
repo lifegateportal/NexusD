@@ -23,9 +23,8 @@ export default async function LibraryContactPage() {
       <LibraryNav branding={branding} />
       <main className="mx-auto min-h-dvh max-w-5xl px-5 pb-24 pt-8 lg:px-10 lg:pb-12">
         <header className={`border-b pb-7 ${divider}`}>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-600">{branding.shortName}</p>
-          <h1 className={`mt-2 text-3xl font-bold tracking-tight ${heading}`}>{settings.contactTitle}</h1>
-          {settings.contactMessage && <p className={`mt-3 max-w-2xl text-sm leading-relaxed ${body}`}>{settings.contactMessage}</p>}
+          <h1 className={`text-3xl font-bold tracking-tight ${heading}`}>{settings.contactTitle}</h1>
+          {settings.contactMessage && <p className={`mt-2 max-w-2xl text-sm leading-relaxed ${body}`}>{settings.contactMessage}</p>}
         </header>
 
         <div className="grid gap-10 py-8 lg:grid-cols-[minmax(0,1.3fr)_minmax(260px,0.7fr)] lg:gap-14">

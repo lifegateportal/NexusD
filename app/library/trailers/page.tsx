@@ -20,10 +20,9 @@ export default async function LibraryTrailersPage() {
       <LibraryNav />
       <main className="mx-auto min-h-dvh max-w-5xl px-4 pb-24 pt-6 sm:px-6 lg:px-10 lg:pb-10">
         <header className="mb-6">
-          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-cyan-300">Watch · Share · Discover</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">Trailers</h1>
+          <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">Trailers</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
-            Watch published embedded YouTube sequences and rendered video trailers.
+            Watch published trailers.
           </p>
         </header>
         {catalog.trailers.length === 0 ? (

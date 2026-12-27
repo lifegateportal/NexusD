@@ -103,13 +103,10 @@ export default async function LibraryConnectPage() {
       <LibraryNav branding={branding} />
       <main className="mx-auto min-h-dvh max-w-5xl px-5 pb-24 pt-8 lg:px-10 lg:pb-12">
         <section aria-labelledby="about-pastor-heading" className={`border-b pb-8 ${divider}`}>
-          <p className={`text-xs font-bold uppercase tracking-[0.2em] ${light ? "text-cyan-700" : "text-cyan-300"}`}>
-            {branding.shortName}
-          </p>
-          <h1 id="about-pastor-heading" className={`mt-2 text-3xl font-bold tracking-tight ${heading}`}>
+          <h1 id="about-pastor-heading" className={`text-3xl font-bold tracking-tight ${heading}`}>
             About {settings.aboutPastorName}
           </h1>
-          <p className={`mt-4 max-w-3xl text-base leading-relaxed ${body}`}>
+          <p className={`mt-3 max-w-3xl text-base leading-relaxed ${body}`}>
             {settings.aboutPastorBio}
           </p>
         </section>

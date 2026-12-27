@@ -291,8 +291,7 @@ export default function LibraryFaqs() {
   return (
     <div className="space-y-6">
       <header className="border-b border-slate-800 pb-6">
-        <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-400">PJDL</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Pastoral answers</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-white">Pastoral answers</h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">
           Read practical answers grounded in sermon teaching, with direct links to watch each source.
         </p>

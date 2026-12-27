@@ -22,11 +22,8 @@ export default async function LibraryPrivacyPage() {
       <LibraryNav branding={branding} />
       <main className="mx-auto min-h-dvh max-w-4xl space-y-7 px-5 pb-24 pt-8 lg:px-10 lg:pb-12">
         <header>
-          <p className={`text-xs font-bold uppercase tracking-[0.2em] ${light ? "text-cyan-700" : "text-cyan-300"}`}>
-            {branding.shortName}
-          </p>
-          <h1 className={`mt-2 text-3xl font-bold tracking-tight ${heading}`}>Privacy</h1>
-          <p className={`mt-3 text-sm leading-relaxed ${body}`}>
+          <h1 className={`text-3xl font-bold tracking-tight ${heading}`}>Privacy</h1>
+          <p className={`mt-2 text-sm leading-relaxed ${body}`}>
             The library collects and processes some personal information when you use certain features. This notice explains what those features handle.
           </p>
         </header>

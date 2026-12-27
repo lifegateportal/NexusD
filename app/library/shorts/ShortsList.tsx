@@ -147,8 +147,7 @@ export default function ShortsList() {
   return (
     <div className="space-y-6">
       <header className="border-b border-slate-800 pb-6">
-        <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-400">PJDL</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Video Shorts</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-white">Video Shorts</h1>
       </header>
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-4 text-sm text-rose-200">{error}</p>}
       {loading ? (

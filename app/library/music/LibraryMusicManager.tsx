@@ -42,9 +42,7 @@ export default function LibraryMusicManager({ musicVideoDisplayOrder }: { musicV
   return (
     <div className="space-y-6 pb-20 lg:pb-0">
       <header>
-        <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-cyan-300">Watch · Listen</p>
-        <h1 className="mt-2 text-3xl font-bold text-white sm:text-4xl">Music</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400">Music videos published to the library.</p>
+        <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">Music</h1>
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-rose-900 bg-rose-950/40 p-4 text-sm text-rose-200">{error}</p>}

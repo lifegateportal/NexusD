@@ -95,11 +95,8 @@ export default async function LibraryWatchPage() {
       <LibraryNav branding={branding} />
       <main className="mx-auto min-h-dvh max-w-5xl px-5 pb-24 pt-8 lg:px-10 lg:pb-12">
         <header className="mb-8">
-          <p className={`text-xs font-bold uppercase tracking-[0.2em] ${light ? "text-cyan-700" : "text-cyan-300"}`}>
-            {branding.shortName}
-          </p>
-          <h1 className={`mt-2 text-3xl font-bold tracking-tight ${heading}`}>Watch &amp; Listen</h1>
-          <p className={`mt-3 max-w-2xl text-sm leading-relaxed ${body}`}>
+          <h1 className={`text-3xl font-bold tracking-tight ${heading}`}>Watch &amp; Listen</h1>
+          <p className={`mt-2 max-w-2xl text-sm leading-relaxed ${body}`}>
             Browse the latest sermons, shorts, trailers, and music.
           </p>
         </header>

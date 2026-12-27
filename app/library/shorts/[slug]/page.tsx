@@ -95,8 +95,7 @@ export default async function LibraryShortPage({ params }: Props) {
         </Link>
         <article className="mx-auto mt-5 max-w-3xl">
           <header className="mb-5">
-            <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-amber-400">PJDL · Short</p>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">{project.title}</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">{project.title}</h1>
             {project.description && <p className="mt-2 text-sm leading-relaxed text-slate-300">{project.description}</p>}
           </header>
           <div className="mx-auto w-full max-w-md">

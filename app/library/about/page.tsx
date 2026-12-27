@@ -18,6 +18,8 @@ export default async function LibraryAboutPage() {
   const heading = light ? "text-slate-950" : "text-white";
   const body = light ? "text-slate-600" : "text-slate-300";
   const divider = light ? "border-slate-200" : "border-slate-800";
+  const aboutEyebrow = (settings.aboutEyebrow ?? "").trim();
+  const showAboutEyebrow = aboutEyebrow.length > 0 && aboutEyebrow !== branding.shortName;
   const paragraphs = settings.aboutBody.split(/\n\s*\n/).filter(Boolean);
 
   return (
@@ -25,8 +27,8 @@ export default async function LibraryAboutPage() {
       <LibraryNav branding={branding} />
       <main className="mx-auto min-h-dvh max-w-5xl px-5 pb-24 pt-8 lg:px-10 lg:pb-12">
         <header className={`border-b pb-7 ${divider}`}>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-600">{settings.aboutEyebrow || branding.shortName}</p>
-          <h1 className={`mt-2 text-3xl font-bold tracking-tight ${heading}`}>{settings.aboutTitle}</h1>
+          {showAboutEyebrow && <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-600">{aboutEyebrow}</p>}
+          <h1 className={`${showAboutEyebrow ? "mt-2 " : ""}text-3xl font-bold tracking-tight ${heading}`}>{settings.aboutTitle}</h1>
           {settings.aboutIntro && <p className={`mt-3 max-w-3xl text-base leading-relaxed ${body}`}>{settings.aboutIntro}</p>}
         </header>
         <section className={`max-w-3xl border-b py-8 ${divider}`}>
