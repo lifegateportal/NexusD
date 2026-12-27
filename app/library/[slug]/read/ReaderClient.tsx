@@ -685,7 +685,7 @@ function ChapterView({
       {/* Sections */}
       {chapter.sections.map((section, idx) => (
         <section key={section.sectionNumber} style={{ marginBottom: "0.5em" }}>
-          {section.heading && (
+          {idx > 0 && section.heading && (
             <h2
               data-pkey={`s${idx}_h`}
               style={{
