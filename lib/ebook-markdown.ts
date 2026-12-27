@@ -67,6 +67,24 @@ export function normalizeEmbeddedScriptureBlockquotes(text: string): string {
   return normalized.join("\n");
 }
 
+export function normalizeReaderParagraphMarkers(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/^[ \t]*\*{1,2}[ \t]*$/gm, "")
+    .split(/(\n[ \t]*\n+)/)
+    .map((part) => {
+      if (part.startsWith("\n")) return part;
+      const opening = /^([ \t]*)(\*+)(?=\S)/.exec(part);
+      if (!opening) return part;
+
+      const remaining = part.slice(opening[0].length);
+      const matchingMarkers = (remaining.match(/\*+/g) ?? [])
+        .filter((marker) => marker.length === opening[2].length).length;
+      return matchingMarkers % 2 === 1 ? part : `${opening[1]}${remaining}`;
+    })
+    .join("");
+}
+
 export type BookPreviewBlock =
   | { kind: "prose"; text: string }
   | { kind: "scripture"; text: string; citation: string };

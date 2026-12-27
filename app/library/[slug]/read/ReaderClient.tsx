@@ -22,8 +22,8 @@ import { AudioReader, parseChapter } from "./AudioReader";
 import { AnnotationsPanel, saveAnnotation, loadAnnotations, ANNO_COLOR_MAP } from "./AnnotationsPanel";
 import type { AnnotationColor, Annotation } from "./AnnotationsPanel";
 import { useAudioPlayer } from "@/lib/audio-player-context";
-import { normalizeEmbeddedScriptureBlockquotes } from "@/lib/ebook-markdown";
-import { parseMarkdownTableBlock } from "@/lib/ebook-manuscript";
+import { normalizeEmbeddedScriptureBlockquotes, normalizeReaderParagraphMarkers } from "@/lib/ebook-markdown";
+import { normalizeOrderedListParagraphs, parseMarkdownTableBlock } from "@/lib/ebook-manuscript";
 import { z } from "zod";
 
 // ── Reader theme palette ──────────────────────────────────────────────────────
@@ -274,7 +274,9 @@ function renderBody(
   audioOpen?: boolean,
   bionicMode?: boolean,
 ): React.ReactNode[] {
-  const lines = normalizeEmbeddedScriptureBlockquotes(text).split("\n");
+  const lines = normalizeReaderParagraphMarkers(
+    normalizeOrderedListParagraphs(normalizeEmbeddedScriptureBlockquotes(text)),
+  ).split("\n");
   const nodes: React.ReactNode[] = [];
   let i         = 0;
   let paraCount = 0;
@@ -471,16 +473,17 @@ function renderBody(
     }
 
     // Ordered list
-    if (/^\d+\. /.test(line)) {
+    const orderedListStart = line.match(/^(\d+)[.)] /);
+    if (orderedListStart) {
       const k = pkey();
       const items: string[] = [];
       const s = i;
-      while (i < lines.length && /^\d+\. /.test(lines[i].trim())) {
-        items.push(lines[i].trim().replace(/^\d+\. /, ""));
+      while (i < lines.length && /^\d+[.)] /.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+[.)] /, ""));
         i++;
       }
       nodes.push(
-        <ol key={`ol-${s}`} data-pkey={k} style={{ ...hlBg(k), paddingLeft: "1.5em", margin: "1em 0", color: theme.text, cursor: audioOpen ? "pointer" : undefined } as React.CSSProperties}>
+        <ol key={`ol-${s}`} start={Number(orderedListStart[1])} data-pkey={k} style={{ ...hlBg(k), listStyleType: "decimal", paddingLeft: "1.5em", margin: "1em 0", color: theme.text, cursor: audioOpen ? "pointer" : undefined } as React.CSSProperties}>
           {items.map((item, ii) => (
             <li key={ii} style={{ marginBottom: "0.4em", lineHeight: 1.7 }}>
               <HighlightedLine text={item} annotations={annotations} paraKey={k} onWordTap={onWordTap} />

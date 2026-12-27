@@ -338,43 +338,64 @@ function parseReadingGroupGuide(parts: string[], chapters: Array<{ number: numbe
 }
 
 export function normalizeOrderedListParagraphs(text: string): string {
-  const paragraphs = text.split(/\n{2,}/);
-  const normalized: string[] = [];
   const itemPattern = /^([ \t]*)(\d+)([.)])([ \t]+)([\s\S]*)$/;
+  const lines = text.replace(/\r\n?/g, "\n").split("\n").map((line) =>
+    line.replace(
+      /^([ \t]*)(\*+)(\d+[.)][ \t]+)([^\n]*)$/,
+      (_match, indent: string, emphasis: string, marker: string, content: string) => {
+        const closingEmphasis = content.match(/(\*+)([ \t]*)$/);
+        if (closingEmphasis?.[1].length === emphasis.length) {
+          return `${indent}${marker}${emphasis}${content.slice(0, -closingEmphasis[0].length)}${emphasis}${closingEmphasis[2]}`;
+        }
+        return `${indent}${marker}${content}`;
+      },
+    ),
+  );
+  const withoutListSeparators = lines.filter((line, index) => {
+    if (!/^[ \t]*\*+[ \t]*$/.test(line)) return true;
+    const previous = lines.slice(0, index).reverse().find((candidate) => candidate.trim());
+    const next = lines.slice(index + 1).find((candidate) => candidate.trim());
+    return !(previous && itemPattern.test(previous)) && !(next && itemPattern.test(next));
+  });
+  const normalized: string[] = [];
 
-  for (let index = 0; index < paragraphs.length;) {
-    const firstMatch = itemPattern.exec(paragraphs[index]);
+  for (let index = 0; index < withoutListSeparators.length;) {
+    const firstMatch = itemPattern.exec(withoutListSeparators[index]);
     if (!firstMatch) {
-      normalized.push(paragraphs[index]);
+      normalized.push(withoutListSeparators[index]);
       index++;
       continue;
     }
 
-    const items: Array<{ text: string; match: RegExpExecArray }> = [
-      { text: paragraphs[index], match: firstMatch },
+    const items: Array<{ line: string; match: RegExpExecArray }> = [
+      { line: withoutListSeparators[index], match: firstMatch },
     ];
-    index++;
-    while (index < paragraphs.length) {
-      const match = itemPattern.exec(paragraphs[index]);
+    let candidateIndex = index + 1;
+    while (candidateIndex < withoutListSeparators.length) {
+      let itemIndex = candidateIndex;
+      while (itemIndex < withoutListSeparators.length && !withoutListSeparators[itemIndex].trim()) itemIndex++;
+      const match = itemPattern.exec(withoutListSeparators[itemIndex] ?? "");
       if (!match || match[1] !== firstMatch[1]) break;
-      items.push({ text: paragraphs[index], match });
-      index++;
+      items.push({ line: withoutListSeparators[itemIndex], match });
+      candidateIndex = itemIndex + 1;
     }
 
     if (items.length === 1) {
-      normalized.push(items[0].text);
+      normalized.push(items[0].line);
+      index++;
       continue;
     }
 
     const start = Number(firstMatch[2]);
     const alreadySequential = items.every(({ match }, itemIndex) => Number(match[2]) === start + itemIndex);
-    normalized.push(items.map(({ match }, itemIndex) => {
+    normalized.push(...items.map(({ match }, itemIndex) => {
       const number = alreadySequential ? Number(match[2]) : itemIndex + 1;
       return `${match[1]}${number}${match[3]}${match[4]}${match[5]}`;
-    }).join("\n"));
+    }));
+    index = candidateIndex;
   }
 
-  return normalized.join("\n\n");
+  return normalized.join("\n");
 }
 
 function normalizeImportedBody(parts: string[]): string {
