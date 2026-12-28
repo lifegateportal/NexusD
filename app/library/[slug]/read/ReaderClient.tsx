@@ -2147,9 +2147,15 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
       {/* ── Top chrome ── */}
       <header
         style={{
-          flexShrink: 0, height: CHROME_H, display: "flex",
+          flexShrink: 0,
+          height: `calc(${CHROME_H} + env(safe-area-inset-top))`,
+          boxSizing: "border-box",
+          paddingTop: "env(safe-area-inset-top)",
+          paddingLeft: "max(1rem, env(safe-area-inset-left))",
+          paddingRight: "max(1rem, env(safe-area-inset-right))",
+          display: "flex",
           alignItems: "center", justifyContent: "space-between",
-          padding: "0 1rem", background: theme.chrome,
+          background: theme.chrome,
           borderBottom: `1px solid ${theme.chromeBorder}`,
           backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)",
           opacity, transition: "opacity 0.6s ease",
@@ -2458,10 +2464,14 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
       {/* ── Bottom chrome ── */}
       <footer
         style={{
-          flexShrink: 0, minHeight: CHROME_H,
+          flexShrink: 0,
+          minHeight: `calc(${CHROME_H} + env(safe-area-inset-bottom))`,
+          boxSizing: "border-box",
           paddingBottom: "env(safe-area-inset-bottom)",
+          paddingLeft: "max(1.25rem, env(safe-area-inset-left))",
+          paddingRight: "max(1.25rem, env(safe-area-inset-right))",
           display: "flex", alignItems: "center", justifyContent: "space-between",
-          padding: "0 1.25rem", background: theme.chrome,
+          background: theme.chrome,
           borderTop: `1px solid ${theme.chromeBorder}`,
           backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)",
           opacity, transition: "opacity 0.6s ease",
