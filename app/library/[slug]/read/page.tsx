@@ -1,5 +1,7 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { EbookManifestSchema } from "@/lib/schemas/ebook";
+import LibraryEngagementBeacon from "../../LibraryEngagementBeacon";
 import { ReaderClient } from "./ReaderClient";
 
 export const revalidate = 60;
@@ -16,6 +18,21 @@ async function fetchManifest(slug: string) {
     const parsed = EbookManifestSchema.safeParse(await res.json());
     return parsed.success ? parsed.data : null;
   } catch { return null; }
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const manifest = await fetchManifest(slug);
+  return {
+    title: manifest ? `Read: ${manifest.bookTitle}` : "Library reader",
+    description: manifest
+      ? `Read ${manifest.bookTitle} in the Pastor Josh Digital Library.`
+      : "Read a book in the Pastor Josh Digital Library.",
+  };
 }
 
 export default async function ReadPage({
@@ -35,5 +52,15 @@ export default async function ReadPage({
   const manifest = await fetchManifest(slug);
   if (!manifest) notFound();
 
-  return <ReaderClient manifest={manifest} slug={slug} initialChapter={initial} initialFind={find} />;
+  return (
+    <>
+      <LibraryEngagementBeacon event={{
+        eventType: "reader_start",
+        contentType: "book",
+        contentId: slug,
+        contentTitle: manifest.bookTitle,
+      }} />
+      <ReaderClient manifest={manifest} slug={slug} initialChapter={initial} initialFind={find} />
+    </>
+  );
 }

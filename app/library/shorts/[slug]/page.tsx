@@ -8,6 +8,7 @@ import LibraryNav from "../../LibraryNav";
 import { readPublicShort } from "@/lib/shorts-store";
 import { getShortThumbnailUrl } from "@/lib/short-video-utils";
 import { ShortSlugSchema } from "@/lib/schemas/video-short";
+import LibraryEngagementBeacon from "../../LibraryEngagementBeacon";
 
 export const runtime = "nodejs";
 
@@ -90,6 +91,12 @@ export default async function LibraryShortPage({ params }: Props) {
     <div className="min-h-dvh bg-slate-950 text-slate-100 lg:pl-64">
       <LibraryNav />
       <main className="mx-auto min-h-dvh max-w-5xl px-4 pb-24 pt-6 sm:px-6 lg:px-10 lg:pb-10">
+        <LibraryEngagementBeacon event={{
+          eventType: "short_open",
+          contentType: "short",
+          contentId: project.slug,
+          contentTitle: project.title,
+        }} />
         <Link href="/library/shorts" className="inline-flex min-h-12 items-center text-sm font-semibold text-cyan-300">
           ← All shorts
         </Link>

@@ -45,7 +45,7 @@ export default async function LibraryPrivacyPage() {
         <section className="space-y-2">
           <h2 className={`text-lg font-bold ${heading}`}>Traffic measurement and external media</h2>
           <p className={`text-sm leading-7 ${body}`}>
-            When traffic measurement is enabled, the library records the page path, referring site, broad device category, and browser/session identifiers. Measurement is skipped when your browser sends a Do Not Track signal. Video playback or links provided by YouTube may send information to YouTube under its own privacy policy.
+            When traffic measurement is enabled, the library records page paths and titles, referring site, broad device category, and a country code supplied by Cloudflare. It also counts books opened, sermon and music plays, short video plays, reading and video progress milestones, and whether a library search returned results. Search text is not collected, and raw IP addresses are not included in analytics events. Browser and session identifiers are pseudonymous and are used to estimate visits and engagement, not identify people. Measurement is skipped when your browser sends a Do Not Track signal. Video playback or links provided by YouTube may send information to YouTube under its own privacy policy.
           </p>
         </section>
 

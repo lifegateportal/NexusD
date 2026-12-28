@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { PublishedBookEntry } from "@/lib/schemas/published-book";
+import { trackLibraryInteraction } from "@/lib/library-analytics-client";
 
 // ── Theme maps ────────────────────────────────────────────────────────────────
 
@@ -117,6 +118,17 @@ export default function LibraryGrid({
         );
       })
     : books;
+
+  useEffect(() => {
+    if (query.trim().length < 2) return;
+    const timer = window.setTimeout(() => {
+      trackLibraryInteraction({
+        eventType: "search",
+        hasResults: filtered.length > 0,
+      });
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [filtered.length, query]);
 
   return (
     <div>

@@ -12,6 +12,7 @@ import {
 } from "@/lib/short-transcript-edits";
 import { getShortMediaProxyUrl } from "@/lib/short-media-proxy";
 import { getShortThumbnailUrl } from "@/lib/short-video-utils";
+import { trackLibraryInteraction } from "@/lib/library-analytics-client";
 
 type Props = {
   project: ShortProject;
@@ -137,10 +138,12 @@ export default function ShortsPlayer({
     startSeconds: project.startSeconds,
     endSeconds: project.endSeconds,
   });
+  const analyticsProjectRef = useRef({ slug: project.slug, title: project.title });
   projectBoundsRef.current = {
     startSeconds: project.startSeconds,
     endSeconds: project.endSeconds,
   };
+  analyticsProjectRef.current = { slug: project.slug, title: project.title };
 
   useEffect(() => {
     if (!seekFeedback) return;
@@ -323,7 +326,18 @@ export default function ShortsPlayer({
             }, 80);
           },
           onApiChange: () => youtubePlayerRef.current?.unloadModule("captions"),
-          onStateChange: () => youtubePlayerRef.current?.unloadModule("captions"),
+          onStateChange: () => {
+            const player = youtubePlayerRef.current;
+            player?.unloadModule("captions");
+            if (player?.getPlayerState() === window.YT?.PlayerState.PLAYING) {
+              trackLibraryInteraction({
+                eventType: "short_start",
+                contentType: "short",
+                contentId: analyticsProjectRef.current.slug,
+                contentTitle: analyticsProjectRef.current.title,
+              });
+            }
+          },
           onError: (event: { data: number }) => setPlayerError(
             `YouTube could not play this video in an embedded player (error ${event.data}).`,
           ),
@@ -927,7 +941,15 @@ export default function ShortsPlayer({
               }}
               playsInline
               preload="metadata"
-              onPlay={() => setPlaying(true)}
+              onPlay={() => {
+                setPlaying(true);
+                trackLibraryInteraction({
+                  eventType: "short_start",
+                  contentType: "short",
+                  contentId: project.slug,
+                  contentTitle: project.title,
+                });
+              }}
               onPause={() => setPlaying(false)}
             />
           ) : (

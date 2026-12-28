@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EbookManifestSchema } from "@/lib/schemas/ebook";
@@ -5,6 +6,7 @@ import { PublishedCatalogSchema } from "@/lib/schemas/published-book";
 import { getBookPreviewBlocks } from "@/lib/ebook-markdown";
 import ReadingListButton from "./ReadingListButton";
 import CommunityFeedback from "../CommunityFeedback";
+import LibraryEngagementBeacon from "../LibraryEngagementBeacon";
 
 export const revalidate = 60;
 
@@ -81,6 +83,19 @@ async function fetchAccent(slug: string): Promise<string> {
   } catch { return "amber"; }
 }
 
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const manifest = await fetchManifest(slug);
+  return {
+    title: manifest?.bookTitle ?? "Book | Pastor Josh Digital Library",
+    description: manifest?.subtitle || "Read a book from Pastor Josh Digital Library.",
+  };
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default async function BookLandingPage({
@@ -104,6 +119,12 @@ export default async function BookLandingPage({
 
   return (
     <main className="min-h-dvh bg-slate-950">
+      <LibraryEngagementBeacon event={{
+        eventType: "book_open",
+        contentType: "book",
+        contentId: slug,
+        contentTitle: manifest.bookTitle,
+      }} />
 
       {/* ── Hero gradient band ─────────────────────────────────────────────── */}
       <div className={`bg-gradient-to-b ${heroGrad} pb-16 pt-0`}>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { loadYouTubeApi } from "@/lib/youtube-iframe-api";
 import type { YouTubePlayerInstance } from "@/lib/youtube-iframe-api";
+import { trackLibraryInteraction } from "@/lib/library-analytics-client";
 
 type Props = {
   videoId: string;
@@ -11,6 +12,7 @@ type Props = {
   startSeconds?: number;
   endSeconds?: number;
   initialTimeSeconds?: number;
+  analyticsContentType?: "sermon" | "music";
   editing?: boolean;
   onSetStart?: (seconds: number) => void;
   onSetEnd?: (seconds: number) => void;
@@ -27,6 +29,7 @@ export default function LibraryYouTubePlayer({
   startSeconds = 0,
   endSeconds,
   initialTimeSeconds,
+  analyticsContentType = "sermon",
   editing = false,
   onSetStart,
   onSetEnd,
@@ -186,6 +189,22 @@ export default function LibraryYouTubePlayer({
               if (!Number.isFinite(time)) return;
               if (!seekingRef.current) setCurrentTime(time);
               const bounds = boundsRef.current;
+              const trackingEnd = bounds.endSeconds ?? videoDuration;
+              if (!bounds.editing && trackingEnd > bounds.startSeconds
+                && activePlayer.getPlayerState() === api.PlayerState.PLAYING) {
+                const progress = ((time - bounds.startSeconds) / (trackingEnd - bounds.startSeconds)) * 100;
+                for (const progressPercent of [25, 50, 75, 90] as const) {
+                  if (progress >= progressPercent) {
+                    trackLibraryInteraction({
+                      eventType: "video_progress",
+                      contentType: analyticsContentType,
+                      contentId: videoId,
+                      contentTitle: title,
+                      progressPercent,
+                    });
+                  }
+                }
+              }
               if (!bounds.editing && bounds.endSeconds !== undefined && time >= bounds.endSeconds) {
                 if (activePlayer.getPlayerState() === api.PlayerState.PLAYING) {
                   activePlayer.pauseVideo();
@@ -203,7 +222,16 @@ export default function LibraryYouTubePlayer({
             if (activePlayer) {
               pinPlayerFrame(activePlayer);
               activePlayer.unloadModule("captions");
-              setPlaying(activePlayer.getPlayerState() === api.PlayerState.PLAYING);
+              const isPlaying = activePlayer.getPlayerState() === api.PlayerState.PLAYING;
+              setPlaying(isPlaying);
+              if (isPlaying && !boundsRef.current.editing) {
+                trackLibraryInteraction({
+                  eventType: "video_start",
+                  contentType: analyticsContentType,
+                  contentId: videoId,
+                  contentTitle: title,
+                });
+              }
               window.requestAnimationFrame(() => capturePlayerDiagnostics("youtube-state-change"));
             }
           },
@@ -222,7 +250,7 @@ export default function LibraryYouTubePlayer({
       playerRef.current?.destroy();
       playerRef.current = null;
     };
-  }, [videoId]);
+  }, [analyticsContentType, title, videoId]);
 
   useEffect(() => {
     const updateFullscreen = () => {

@@ -4,6 +4,7 @@ import ShortsPlayer from "@/app/components/ShortsPlayer";
 import { readPublicShort } from "@/lib/shorts-store";
 import { getShortThumbnailUrl } from "@/lib/short-video-utils";
 import { ShortSlugSchema } from "@/lib/schemas/video-short";
+import LibraryEngagementBeacon from "../../../LibraryEngagementBeacon";
 
 export const runtime = "nodejs";
 
@@ -50,6 +51,12 @@ export default async function ShortEmbedPage({ params }: Props) {
 
   return (
     <main className="flex min-h-dvh w-full items-center justify-center overflow-x-hidden bg-black px-2 py-2">
+      <LibraryEngagementBeacon event={{
+        eventType: "short_open",
+        contentType: "short",
+        contentId: project.slug,
+        contentTitle: project.title,
+      }} />
       <ShortsPlayer project={project} embedMode showErrors={false} />
     </main>
   );

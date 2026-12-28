@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
-import { recordLibraryPageView } from "@/lib/library-analytics";
-import { LibraryTrafficEventInputSchema } from "@/lib/schemas/library-analytics";
+import {
+  getLibraryCountryCode,
+  recordLibraryTrafficEvent,
+} from "@/lib/library-analytics";
+import {
+  LibraryTrafficEventInputSchema,
+  type LibraryTrafficEventInput,
+} from "@/lib/schemas/library-analytics";
 
 export const runtime = "nodejs";
 
@@ -28,7 +33,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Traffic event is too large." }, { status: 413 });
   }
 
-  let event: z.infer<typeof LibraryTrafficEventInputSchema>;
+  let event: LibraryTrafficEventInput;
   try {
     event = LibraryTrafficEventInputSchema.parse(await request.json() as unknown);
   } catch (error) {
@@ -39,7 +44,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    await recordLibraryPageView(event);
+    await recordLibraryTrafficEvent(event, getLibraryCountryCode(request.headers));
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     console.error("Could not record public library traffic:", error);
