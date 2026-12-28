@@ -102,7 +102,7 @@ export default async function LibraryNav({
 
       <nav
         aria-label="Pastor Josh Digital Library navigation"
-        className={`fixed inset-x-0 bottom-[-1px] z-30 flex min-h-16 items-stretch justify-between border-t px-0 pb-[max(env(safe-area-inset-bottom),_0.25rem)] lg:hidden ${mobileTheme}`}
+        className={`fixed inset-x-0 bottom-[-1px] z-30 flex min-h-16 items-stretch justify-between border-t px-0 pb-[max(calc(env(safe-area-inset-bottom)_-_8px),_4px)] lg:hidden ${mobileTheme}`}
       >
         {visibleLinks.map((link) => (
           <Link
