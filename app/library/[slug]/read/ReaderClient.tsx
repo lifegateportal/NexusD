@@ -24,7 +24,6 @@ import type { AnnotationColor, Annotation } from "./AnnotationsPanel";
 import { useAudioPlayer } from "@/lib/audio-player-context";
 import { normalizeEmbeddedScriptureBlockquotes, normalizeReaderParagraphMarkers } from "@/lib/ebook-markdown";
 import { normalizeOrderedListParagraphs, parseMarkdownTableBlock } from "@/lib/ebook-manuscript";
-import { trackLibraryInteraction } from "@/lib/library-analytics-client";
 import { z } from "zod";
 
 // ── Reader theme palette ──────────────────────────────────────────────────────
@@ -2100,20 +2099,6 @@ export function ReaderClient({ manifest, slug, initialChapter, initialFind }: Pr
   // Global progress across all virtual sections
   const globalProgress = totalSections === 0 ? 0 :
     ((chapterIndex + (pageIndex + 1) / Math.max(1, totalPages)) / totalSections) * 100;
-
-  useEffect(() => {
-    for (const progressPercent of [25, 50, 75, 90] as const) {
-      if (globalProgress >= progressPercent) {
-        trackLibraryInteraction({
-          eventType: "reader_progress",
-          contentType: "book",
-          contentId: slug,
-          contentTitle: manifest.bookTitle,
-          progressPercent,
-        });
-      }
-    }
-  }, [globalProgress, manifest.bookTitle, slug]);
 
   const iconBtn = (label: string, onClick: () => void, children: React.ReactNode) => (
     <button
